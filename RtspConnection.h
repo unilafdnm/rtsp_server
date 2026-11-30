@@ -43,7 +43,7 @@ private:
 
 private:
 
-    RtspServer* mRtsoServer;
+    RtspServer* mRtspServer;
     std::string mPeerIp;
 
     Method mMethod;
@@ -54,3 +54,4 @@ private:
 
     uint32_t mCSeq;
 };
+

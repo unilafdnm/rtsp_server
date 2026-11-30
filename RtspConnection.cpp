@@ -21,47 +21,41 @@ namespace{
     }
 
     std::string trim(const std::string& s){
-        auto start=s.begin();
+        auto first = s.find_first_not_of(" \t\r\n");
 
-        while(start != s.end()){
-            if(std::isspace(static_cast<unsigned char>(*start))){
-                start++;
-            }else{
-                break;
-            }
+        if (first == std::string::npos) {
+            return "";
         }
 
-        auto end=s.end();
+        auto last = s.find_last_not_of(" \t\r\n");
 
-        do{
-            --end;
-            if(!std::isspace(static_cast<unsigned char>(*end))){
-                break;
-            }
-        }while(end != start);
-
-        return std::string(start,end+1);
-
+        return s.substr(first, last - first + 1);
 
     }
 
     bool ctou(std::string& value,uint32_t& target){
 
-        for(auto ch:value){
-            if(!std::isdigit(static_cast<unsigned char>(ch))){
-                return false;
-            }
+        if (value.empty()) {
+            return false;
         }
 
-        uint64_t tmp=0;
-        for(char ch:value){
-            tmp=tmp*10+(ch-'0');
+        uint32_t result = 0;
 
-            if(tmp > UINT32_MAX){
+        for (unsigned char ch : value) {
+            if (ch < '0' || ch > '9') {
                 return false;
             }
+
+            uint32_t digit = ch - '0';
+
+            if (result > (UINT32_MAX - digit) / 10) {
+                return false;
+            }
+
+            result = result * 10 + digit;
         }
-        target=static_cast<uint32_t>(tmp);
+
+        target = result;
         return true;
     }
 
@@ -75,11 +69,15 @@ RtspConnection* RtspConnection::createNew(RtspServer* rtspServer,int clientFd){
 }
 
 RtspConnection::RtspConnection(RtspServer* rtspServer,int clientFd)
-    :TcpConnection(RtspServer->env(),clientFd)
+    :TcpConnection(rtspServer->env(),clientFd)
     ,mRtspServer(rtspServer),mMethod(NONE)
     ,mCSeq(0)
 {
     mPeerIp=sockets::getPeerIp(clientFd);
+}
+
+RtspConnection::~RtspConnection(){
+     
 }
 
 void RtspConnection::handleReadBytes(){
@@ -96,6 +94,7 @@ void RtspConnection::handleReadBytes(){
 
         if(!parseRequest()){
             handleDisConnect();
+            return ;
         }
 
         switch (mMethod)
@@ -124,9 +123,16 @@ bool RtspConnection::parseRequest(){
 
     const char* requesthangEnd=std::search(mInputBuffer.peek(),mInputBuffer.beginWrite()
                         ,crlf,crlf+2);
+    if(requesthangEnd == mInputBuffer.beginWrite()){
+        return false;
+    }
 
     const char* requesttouEnd=std::search(mInputBuffer.peek(),mInputBuffer.beginWrite()
                         ,delimiter,delimiter+4);
+
+    if(requesttouEnd == mInputBuffer.beginWrite()){
+        return false;
+    }
     
     int ret1=parseRequest1(mInputBuffer.peek(),requesthangEnd);
     int ret2=parseRequest2(requesthangEnd+2,requesttouEnd);
@@ -167,6 +173,10 @@ bool RtspConnection::parseCseq(std::string& message){
 
         value=::trim(value);
 
+        if(existCSeq){
+            return false;
+        }
+
         if(iequals(key,"cseq")){
             existCSeq=true;
             uint32_t val=0;
@@ -174,10 +184,6 @@ bool RtspConnection::parseCseq(std::string& message){
             if(!ctou(value,val)){
                 return false;
             }
-            if(val == mCSeq){
-                return false;
-            }
-            mCSeq=val;
         }
         if(iequals(key,"Content-Length")){
             uint32_t val=0;
@@ -222,16 +228,31 @@ bool RtspConnection::parseRequest1(const char* begin,const char* end){
     else if(method == "DESCRIBE") mMethod=DESCRIBE;
     else if(method == "SETUP" ) mMethod=SETUP;
     else if(method == "PLAY") mMethod=PLAY;
-    else if(method == "TEARDOWMN") mMethod=TEARDOWN;
+    else if(method == "TEARDOWN") mMethod=TEARDOWN;
     else mMethod=NONE;
 
-    auto pos=url.find('/');
-    if(pos == std::string::npos){
-        mSuffix="";
-    }else{
-        mSuffix=url.substr(pos+1);
-    }
+    mUrl=url;
 
+    if(url == ""){
+        if(mMethod != OPTIONS){
+            return false;
+        }
+        mSuffix.clear();
+    }else{
+        if(url.compare(0,7,"rtsp://") != 0){
+            return false;
+        }
+
+        auto pathPos=url.find('/',7);
+
+        auto authorityEnd=pathPos == std::string::npos?url.size() :pathPos;
+
+        if(authorityEnd == 7){
+            return false;
+        }
+        mSuffix=pathPos == std::string::npos ? "" :url.substr(pathPos+1);
+
+    }
 
     return true;
 
