@@ -67,7 +67,7 @@ void TcpConnection::disableReadHandling(){
         return;
     }
 
-    mClientIOEvent->enableReadHandling();
+    mClientIOEvent->disableReadHandling();
     mEnv->scheduler()->updateIoEvent(mClientIOEvent);
 
 }
@@ -77,7 +77,7 @@ void TcpConnection::disableWriteHandling(){
         return;
     }
 
-    mClientIOEvent->enableWriteHandling();
+    mClientIOEvent->disableWriteHandling();
     mEnv->scheduler()->updateIoEvent(mClientIOEvent);
 
 }
