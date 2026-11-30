@@ -90,7 +90,7 @@ void TcpConnection::handleRead(){
     }else if(ret == 0){
 
         handleDisConnect();
-
+        return; 
     }else if(errno == EAGAIN || errno == EWOULDBLOCK ||errno == EINTR){
             return;
     }

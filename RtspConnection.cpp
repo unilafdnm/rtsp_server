@@ -123,28 +123,26 @@ bool RtspConnection::parseRequest(){
 
     const char* requesthangEnd=std::search(mInputBuffer.peek(),mInputBuffer.beginWrite()
                         ,crlf,crlf+2);
-    if(requesthangEnd == mInputBuffer.beginWrite()){
-        return false;
-    }
 
     const char* requesttouEnd=std::search(mInputBuffer.peek(),mInputBuffer.beginWrite()
                         ,delimiter,delimiter+4);
 
-    if(requesttouEnd == mInputBuffer.beginWrite()){
+    const char* headerBegin=requesthangEnd+2;
+
+    if(requesttouEnd < headerBegin){
         return false;
     }
-    
-    int ret1=parseRequest1(mInputBuffer.peek(),requesthangEnd);
-    int ret2=parseRequest2(requesthangEnd+2,requesttouEnd);
 
-    if(!ret1 || !ret2){
+    if(!parseRequest1(mInputBuffer.peek(),requesthangEnd)){
+        return false;
+    }
+
+    if(!parseRequest2(headerBegin,requesttouEnd)){
         return false;
     }
 
     mInputBuffer.retrieve(requesttouEnd-mInputBuffer.peek()+4);
     return true;
-
-
 
 }
 
@@ -155,7 +153,7 @@ bool RtspConnection::parseCseq(std::string& message){
     std::string line;
 
     bool existCSeq=false;
-    uint32_t cseq=0;
+    uint32_t parsedCSeq=0;
     while(std::getline(stream,line)){
 
         if(!line.empty() && line.back() == '\r'){
@@ -173,15 +171,13 @@ bool RtspConnection::parseCseq(std::string& message){
 
         value=::trim(value);
 
-        if(existCSeq){
-            return false;
-        }
-
         if(iequals(key,"cseq")){
+            if(existCSeq){
+                return false;
+            }
             existCSeq=true;
-            uint32_t val=0;
 
-            if(!ctou(value,val)){
+            if(!ctou(value,parsedCSeq)){
                 return false;
             }
         }
@@ -198,6 +194,8 @@ bool RtspConnection::parseCseq(std::string& message){
     }
 
     if(!existCSeq) return false;
+
+    mCSeq=parsedCSeq;
 
 
     return true;
