@@ -1,12 +1,16 @@
 #include"RtspServer.h"
 #include"SocketsOps.h"
 #include"RtspConnection.h"
+
+#include<stdexcept>
 RtspServer* RtspServer::createNew(UsageEnvironment* env,MediaSessionManager* sessMgr,Ipv4Address& addr){
 
+    return new RtspServer(env,sessMgr,addr);
 }
 
 RtspServer::RtspServer(UsageEnvironment* env,MediaSessionManager* sessMgr,Ipv4Address& addr)
     :mEnv(env),mSessMgr(sessMgr),mAddr(addr),mListen(false)
+    ,mFd(-1),mAcceptIOEvent(nullptr),mCloseTriggerEvent(nullptr)
 {
     mFd=sockets::createTcpSocket();
     sockets::setReuseAddr(mFd,1);
@@ -39,9 +43,19 @@ RtspServer::~RtspServer(){
 }
 
 void RtspServer::start(){
-    mListen=true;
-    sockets::listen(mFd,60);
-    mEnv->scheduler()->addIoEvent(mAcceptIOEvent);
+    if (mListen) {
+        return;
+    }
+
+    if (!sockets::listen(mFd, 60)) {
+        throw std::runtime_error("listen failed");
+    }
+
+    if (!mEnv->scheduler()->addIoEvent(mAcceptIOEvent)) {
+        throw std::runtime_error("addIoEvent failed");
+    }
+
+    mListen = true;
 }
 
 
@@ -90,7 +104,9 @@ void RtspServer::handleCloseConnect(){
      for(int clientFd:mDisConnList){
 
         auto it=mConnMap.find(clientFd);
-        assert(it != mConnMap.end());
+        if(it == mConnMap.end()){
+            continue;
+        }
 
         delete it->second;
         mConnMap.erase(it);

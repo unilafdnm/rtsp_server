@@ -1,6 +1,6 @@
 #include"RtspConnection.h"
 #include"SocketsOps.h"
-
+#include "RtspServer.h"
 #include<sstream>
 
 namespace{
