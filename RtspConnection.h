@@ -3,6 +3,9 @@
 #include"TcpConnection.h"
 #include<string>
 #include<cstdint>
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
 
 class RtspServer;
 

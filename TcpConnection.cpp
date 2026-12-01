@@ -87,8 +87,8 @@ void TcpConnection::handleRead(){
 
     if(ret>0){
         handleReadBytes();
+        return;
     }else if(ret == 0){
-
         handleDisConnect();
         return; 
     }else if(errno == EAGAIN || errno == EWOULDBLOCK ||errno == EINTR){
