@@ -1,5 +1,6 @@
 #include"H264FileMediaSource.h"
-
+#include <algorithm>
+#include <stdexcept>
 
 H264FileMediaSource::H264FileMediaSource(UsageEnvironment* env,const std::string& fileName,int fps)
     :MediaSource(env,fps),mFile(fileName,std::ios_base::binary)
@@ -113,7 +114,7 @@ size_t H264FileMediaSource::readAccessUnit(AVFrame& frame){
         mFile.clear();
         mFile.seekg(start + static_cast<std::streamoff>(next));
 
-        if(mFile)
+        if(!mFile)
             throw std::runtime_error("seek failed");
 
     }
