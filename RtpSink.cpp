@@ -22,6 +22,9 @@ RtpSink::RtpSink(UsageEnvironment* env,MediaSource* source,uint8_t payloadType)
 
     mTimerEvent.setTimeoutCallback(cbTimeout);
 }
+RtpSink::~RtpSink(){
+    stop();
+}
 
 void RtpSink::setSendPacketCallback(SendPacketCallback cb,void* arg){
 
@@ -34,7 +37,7 @@ void RtpSink::setSendPacketCallback(SendPacketCallback cb,void* arg){
 bool RtpSink::start(Timer::TimeInterval intervalMs){
 
     if(mTimerId != 0 || intervalMs == 0 || !mSendCallback ){
-        return;
+        return false;
     }
 
     mTimerId=mEnv->scheduler()->addTimedEventRunEvery(&mTimerEvent,intervalMs);

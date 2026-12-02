@@ -40,8 +40,8 @@ private:
     MediaSource* mSource;
 
     uint8_t mPayloadType;
-    uint8_t mSeq;
-    uint8_t mSsrc;
+    uint16_t mSeq;
+    uint32_t mSsrc;
 
 
     TimerEvent mTimerEvent;
