@@ -9,7 +9,7 @@ class MediaSession{
 public:
     enum TrackId{
         TrackId0=0,
-        TrackId0=1,
+        TrackId1=1,
         TrackIdMax=2
     };
 

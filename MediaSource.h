@@ -19,6 +19,7 @@ class MediaSource{
 
 public:
     virtual ~MediaSource()=default;
+    virtual void readFrame()=0;
 
     AVFrame* getFrame();
 
@@ -30,7 +31,7 @@ protected:
     MediaSource(UsageEnvironment* env,int fps);
 
     static void cbReadFrame(void* arg);
-    virtual void readFrame()=0;
+
 
 protected:
     UsageEnvironment* mEnv;
