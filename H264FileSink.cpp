@@ -5,7 +5,7 @@
 #include <stdexcept>
 #include <vector>
 
-H264FileSink::H264FileSink(UsageEnvironment* env,MediaSource* source,uint8_t payloadType=96)
+H264FileSink::H264FileSink(UsageEnvironment* env,MediaSource* source,uint8_t payloadType)
     :RtpSink(env,source,payloadType),mTimestampStep(0)
 {
 
@@ -72,7 +72,7 @@ void H264FileSink::handleFrame(const AVFrame& frame){
 
         bool lastNal= (i+1 == nals.size());
 
-        sendNal(nals[i].data,nals.size(),lastNal);
+        sendNal(nals[i].data,nals[i].size,lastNal);
 
     }
 
@@ -108,7 +108,7 @@ void H264FileSink::sendNal(const uint8_t* data,size_t size,bool lastNal){
 
         if(!sendPacket(data,size,lastNal))
             throw std::runtime_error("send RTP failed");
-
+        return;
     }
 
     //FU-A
