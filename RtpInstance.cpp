@@ -5,7 +5,7 @@
 #include <stdexcept>
 #include <system_error>
 
-RtpInstance::RtpInstance(const std::string& peerIp,uint16_t peerPort,uint16_t loaclPort=0)
+RtpInstance::RtpInstance(const std::string& peerIp,uint16_t peerPort,uint16_t loaclPort)
 {
 
     in_addr addr{};
@@ -14,7 +14,7 @@ RtpInstance::RtpInstance(const std::string& peerIp,uint16_t peerPort,uint16_t lo
         throw std::invalid_argument("invalid RTP peer address");
     }
 
-    mPeerAddr.setAddr(peerIp,loaclPort);
+    mPeerAddr.setAddr(peerIp,peerPort);
 
     mFd=::sockets::createUdpSocket();
 

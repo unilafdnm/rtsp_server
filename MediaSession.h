@@ -1,8 +1,15 @@
 #pragma once
+
+#include"RtpInstance.h"
+
 #include<string>
 #include<array>
+#include<vector>
 
 class RtpSink;
+class RtpInstance;
+class RtpPacket;
+
 
 class MediaSession{
 
@@ -18,16 +25,31 @@ public:
     explicit MediaSession(const std::string& name);
     ~MediaSession()=default;
 
+    MediaSession(const MediaSession&)=delete;
+    MediaSession& operator=(const MediaSession&)=delete;
+
     const std::string& getName()const;
 
     bool addRtpSink(TrackId trackId,RtpSink* sink);
 
     RtpSink* getRtpSink(TrackId trackId)const;
 
+    bool addRtpInstance(TrackId trackId,RtpInstance* instance);
+
+    bool removeRtpInstance(TrackId trackId,RtpInstance* instance);
+
+private:
+    static void cbSendTrack0(void* arg,const RtpPacket& packet);
+    static void cbSendTrack1(void* arg,const RtpPacket& packet);
+
+    void handleSendPacket(TrackId trackId,const RtpPacket& packet);
+
 
 private:
     std::string mName;
 
     std::array<RtpSink*,TrackIdMax> mRtpSinks{};
+
+    std::array<std::vector<RtpInstance*>,TrackIdMax> mRtpInstance;
 
 };
