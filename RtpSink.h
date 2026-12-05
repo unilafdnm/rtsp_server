@@ -20,12 +20,18 @@ public:
 
     void stop();
 
+    virtual std::string getMediaDescription(uint16_t port)const=0;
+
+    virtual std::string getAttribute()const =0;
+
 protected:
     RtpSink(UsageEnvironment* env,MediaSource* source,uint8_t payloadType);
 
     virtual void handleFrame(const AVFrame& frame)=0;
 
     bool sendPacket(const uint8_t* data,size_t size,bool market);
+
+    uint8_t getPayloadType()const;
 
     uint32_t mTimestamp;
 

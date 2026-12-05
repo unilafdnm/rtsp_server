@@ -6,7 +6,11 @@
 class H264FileSink:public RtpSink{
 
 public:
-    H264FileSink(UsageEnvironment* env,MediaSource* sourece,uint8_t payloadType=96);
+    H264FileSink(UsageEnvironment* env,MediaSource* sourece,uint8_t payloadType=96,const std::string& profileLevelId="");
+
+    std::string getMediaDescription(uint16_t port) const override;
+    std::string getAttribute()const override;
+
 
 protected:
     void handleFrame(const AVFrame& frame)override;
@@ -19,5 +23,6 @@ private:
 
 private:
     uint32_t mTimestampStep;
+    std::string mProfileLevelId;
 
 };

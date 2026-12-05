@@ -11,7 +11,60 @@ MediaSession::MediaSession(const std::string& name)
     :mName(name)
 {
 
+    static uint64_t nextId=static_cast<uint64_t>(Timer::getCurTimestamp());
+    mSdpSessionId = ++nextId;
+
 }
+
+MediaSession::~MediaSession(){
+
+    for(auto* sink : mRtpSinks){
+
+        if(sink){
+            sink->stop();
+            sink->setSendPacketCallback(nullptr,nullptr);
+        }
+
+    }
+
+}
+std::string MediaSession::generateSDP(const std::string& localIp) const{
+
+    std::string sdp;
+
+    sdp+="v=0\r\n";
+    sdp+="o=- "+std::to_string(mSdpSessionId)+" 1 IN IP4 "+localIp+"\r\n";
+    sdp+="s="+mName+"\r\n";
+
+    sdp+="c=IN IP4 0.0.0.0\r\n";
+    sdp+="t=0 0 \r\n";
+    sdp+="a=control:*\r\n";
+
+    bool hasMedia=false;
+
+    for(size_t i=0;i<mRtpSinks.size();i++){
+
+        auto* sink=mRtpSinks[i];
+
+        if(!sink) continue;
+
+        std::string attribute=sink->getAttribute();
+        if(attribute.empty()){
+            return "";
+        }
+
+        sdp+=sink->getMediaDescription(0);
+        sdp+=attribute;
+        sdp+="a=control:track" + std::to_string(i)+"\r\n";
+
+        hasMedia=true;
+
+    }
+
+    return hasMedia ? sdp: "";
+
+}
+
 
 const std::string& MediaSession::getName()const{
     return mName;
@@ -95,7 +148,7 @@ void MediaSession::cbSendTrack1(void *arg,const RtpPacket& packet){
 
 RtpSink* MediaSession::getRtpSink(TrackId trackId)const{
 
-    if(trackId<0 || trackId > TrackIdMax){
+    if(trackId<0 || trackId >= TrackIdMax){
         return nullptr;
     }
 

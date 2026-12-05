@@ -97,6 +97,11 @@ void RtpSink::handleTimeout(){
 
 
 }
+
+uint8_t RtpSink::getPayloadType()const{
+    return mPayloadType;
+}
+
 bool RtpSink::sendPacket(const uint8_t* data,size_t size,bool market){
 
     if(!mSendCallback) return false;

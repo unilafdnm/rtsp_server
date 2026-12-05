@@ -4,9 +4,10 @@
 #include <array>
 #include <stdexcept>
 #include <vector>
+#include<string>
 
-H264FileSink::H264FileSink(UsageEnvironment* env,MediaSource* source,uint8_t payloadType)
-    :RtpSink(env,source,payloadType),mTimestampStep(0)
+H264FileSink::H264FileSink(UsageEnvironment* env,MediaSource* source,uint8_t payloadType,const std::string& profileLevelId)
+    :RtpSink(env,source,payloadType),mTimestampStep(0),mProfileLevelId(profileLevelId)
 {
 
     if(!source)
@@ -135,6 +136,30 @@ void H264FileSink::sendNal(const uint8_t* data,size_t size,bool lastNal){
         offset+=n;
 
     }
+
+
+}
+
+
+std::string H264FileSink::getMediaDescription(uint16_t port)const{
+
+    return "m=video" + std::to_string(port) + "RTP/AVP" + std::to_string(getPayloadType()) +"\r\n";
+
+}
+
+std::string H264FileSink::getAttribute()const{
+
+    if( mProfileLevelId.size() != 6 ||  
+            mProfileLevelId.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos){
+                return "";
+    }
+
+    std::string pt=std::to_string(getPayloadType());
+
+    return "a=rtpmap:"+pt+" H264/90000\r\n"
+            +"a=fmtp:"+pt
+            +" packetization-mode=1;profile-level-id="
+            +mProfileLevelId+"\r\n";
 
 
 }

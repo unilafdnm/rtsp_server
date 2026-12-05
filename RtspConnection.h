@@ -38,6 +38,7 @@ private:
 
     bool parseCseq(std::string& message);
     bool handleCmdOption();
+    bool handleCmdDescribe();
 
     int sendMessage(void* buf,int size);
     int sendMessage();

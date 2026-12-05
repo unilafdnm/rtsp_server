@@ -5,6 +5,7 @@
 #include<string>
 #include<array>
 #include<vector>
+#include<cstdint>
 
 class RtpSink;
 class RtpInstance;
@@ -23,7 +24,9 @@ public:
     static MediaSession* createNew(const std::string& name);
 
     explicit MediaSession(const std::string& name);
-    ~MediaSession()=default;
+    ~MediaSession();
+
+    std::string generateSDP(const std::string& localIp) const;
 
     MediaSession(const MediaSession&)=delete;
     MediaSession& operator=(const MediaSession&)=delete;
@@ -51,5 +54,7 @@ private:
     std::array<RtpSink*,TrackIdMax> mRtpSinks{};
 
     std::array<std::vector<RtpInstance*>,TrackIdMax> mRtpInstance;
+
+    uint64_t mSdpSessionId;
 
 };

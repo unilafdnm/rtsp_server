@@ -1,7 +1,11 @@
 #include"RtspConnection.h"
 #include"SocketsOps.h"
 #include "RtspServer.h"
+#include"MediaSession.h"
+#include"MediaSessionManager.h"
 #include<sstream>
+#include <arpa/inet.h>
+#include <sys/socket.h>
 
 namespace{
 
@@ -105,7 +109,13 @@ void RtspConnection::handleReadBytes(){
                 return;
             }
             break;
-        
+        case DESCRIBE:
+            if(!handleCmdDescribe()){
+                handleDisConnect();
+                return;
+            }
+            break;
+
         default:
             handleDisConnect();
             return;
@@ -274,7 +284,7 @@ bool RtspConnection::handleCmdOption(){
 
         "RTSP/1.0 200 OK\r\n"
         "CSeq: %u\r\n"
-        "Public: OPTIONS\r\n"
+        "Public: OPTIONS,DESCRIBE\r\n"
         "\r\n",
 
         mCSeq
@@ -288,6 +298,68 @@ bool RtspConnection::handleCmdOption(){
     return sendMessage(mBuffer, len) == len; 
 
 }
+
+bool RtspConnection::handleCmdDescribe(){
+
+    auto* manager=mRtspServer->mSessMgr;
+    std::string name=mSuffix;
+
+    if(!name.empty() && name.back() == '/'){
+        name.pop_back();
+    }
+
+    MediaSession* session=manager ? manager->lookupMediaSession(name):nullptr;
+
+    std::string response;
+
+    if(!manager){
+        response="RTSP/1.0 500 Internal Server Error\r\n";
+    }else if(!session){
+        response="RTSP/1.0 404 Not Found\r\n";
+    }else{
+        sockaddr_in addr{};
+        socklen_t len=sizeof(addr);
+
+        if(::getsockname(mClientFd,reinterpret_cast<sockaddr*>(&addr),&len) < 0){
+            return false;
+        }
+
+        char ip[INET_ADDRSTRLEN]{};
+        if(!::inet_ntop(AF_INET,&addr.sin_addr,ip,sizeof(ip)))  return false;
+
+        std::string sdp=session->generateSDP(ip);
+
+        if(!sdp.empty()){
+            std::string base=mUrl;
+
+            if(base.back() != '/')
+                base+='/';
+
+            response="RTSP/1.0 200 OK \r\n";
+            response+="CSeq: "+std::to_string(mCSeq)+"\r\n";
+
+            response+="Content-type: application/sdp\r\n";
+            response+="Content-Base: "+base+" \r\n";
+            response+="Content-Length: "+std::to_string(sdp.size())+"\r\n";
+            response+="\r\n"; 
+
+            return sendMessage(response.data(),static_cast<int>(response.size())) == static_cast<int>(response.size());
+        }
+
+        response="RTSP/1.0 500 Internal Server Error\r\n";
+
+    }
+
+    response+="CSeq: "+std::to_string(mCSeq)+"\r\n";
+
+    response+="Content-Length: 0\r\n\r\n";
+
+
+    return sendMessage(response.data(),static_cast<int>(response.size())) == static_cast<int>(response.size());
+
+}
+
+
 
 int RtspConnection::sendMessage(void* buf, int size)
 {
