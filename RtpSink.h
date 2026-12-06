@@ -20,6 +20,18 @@ public:
 
     void stop();
 
+    bool isRunning()const{
+        return mTimerId != 0;
+    }
+
+    uint16_t getNextSeq()const{
+        return mSeq;
+    }
+
+    uint16_t getNextTimestamp()const{
+        return mTimestamp;
+    }
+
     virtual std::string getMediaDescription(uint16_t port)const=0;
 
     virtual std::string getAttribute()const =0;
@@ -52,6 +64,8 @@ private:
 
     TimerEvent mTimerEvent;
     Timer::TimerId mTimerId=0;
+
+    bool mFinished=false;
 
     SendPacketCallback mSendCallback=nullptr;
     void* mSendArg=nullptr;

@@ -143,7 +143,7 @@ void H264FileSink::sendNal(const uint8_t* data,size_t size,bool lastNal){
 
 std::string H264FileSink::getMediaDescription(uint16_t port)const{
 
-    return "m=video " + std::to_string(port) + " RTP/AVP" + std::to_string(getPayloadType()) +"\r\n";
+    return "m=video " + std::to_string(port) + " RTP/AVP " + std::to_string(getPayloadType()) +"\r\n";
 
 }
 

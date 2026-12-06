@@ -2,6 +2,7 @@
 
 #include"RtpSink.h"
 
+#include<string>
 
 class H264FileSink:public RtpSink{
 

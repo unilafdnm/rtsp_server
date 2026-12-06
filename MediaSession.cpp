@@ -113,7 +113,9 @@ bool MediaSession::addRtpInstance(TrackId trackId,RtpInstance* instance){
 
 bool MediaSession::removeRtpInstance(TrackId trackId,RtpInstance* instance){
 
-    if(!getRtpSink(trackId) || !instance){
+    auto* sink=getRtpSink(trackId);
+
+    if(!sink || !instance){
         return false;
     }
 
@@ -126,6 +128,9 @@ bool MediaSession::removeRtpInstance(TrackId trackId,RtpInstance* instance){
     }
 
     instances.erase(it);
+
+    if(instances.empty())
+        sink->stop();
 
     return true;
 }

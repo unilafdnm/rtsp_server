@@ -36,7 +36,7 @@ void RtpSink::setSendPacketCallback(SendPacketCallback cb,void* arg){
 
 bool RtpSink::start(Timer::TimeInterval intervalMs){
 
-    if(mTimerId != 0 || intervalMs == 0 || !mSendCallback ){
+    if(mTimerId != 0 || intervalMs == 0 || mFinished || !mSendCallback ){
         return false;
     }
 
@@ -64,10 +64,12 @@ void RtpSink::cbTimeout(void* arg)
     }
     catch (const std::exception& e) {
         std::cerr << "RTP sink: " << e.what() << '\n';
+        sink->mFinished=true;
         sink->stop();
     }
     catch (...) {
         std::cerr << "RTP sink: unknown error\n";
+        sink->mFinished=true;
         sink->stop();
     }
 }
@@ -82,6 +84,7 @@ void RtpSink::handleTimeout(){
     }
 
     if(!frame){
+        mFinished=true;
         stop();
         return;
     }

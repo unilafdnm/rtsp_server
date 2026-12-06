@@ -46,6 +46,13 @@ private:
     bool parseTransport(uint16_t& rtpPort,uint16_t& rtcpPort);
     bool handleCmdSetup();
 
+    bool handleCmdPlay();
+
+    bool handleCmdTeardown();
+    void releaseMediaSession();
+
+    bool replyStatus(const char* status,const std::string& extraHeaders="");
+
 
 
     int sendMessage(void* buf,int size);
@@ -74,6 +81,10 @@ private:
     std::unique_ptr<RtpInstance> mRtpInstance;
 
     int mRtcpFd=-1;
+
+    bool mPlaying=false;
+
+    std::string mRequestRange;
 
     uint16_t mPeerRtcpPort=0;
 

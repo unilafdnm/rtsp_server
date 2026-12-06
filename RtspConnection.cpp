@@ -3,6 +3,7 @@
 #include "RtspServer.h"
 #include"MediaSession.h"
 #include"MediaSessionManager.h"
+#include"RtpSink.h"
 #include<sstream>
 #include<stdio.h>
 #include<random>
@@ -87,16 +88,7 @@ RtspConnection::RtspConnection(RtspServer* rtspServer,int clientFd)
 
 RtspConnection::~RtspConnection(){
     
-    if(mMediaSession && mRtpInstance){
-        mMediaSession->removeRtpInstance(MediaSession::TrackId0,mRtpInstance.get());
-    }
-
-    mRtpInstance.reset();
-
-    if(mRtcpFd >= 0){
-        sockets::close(mRtcpFd);
-        mRtcpFd=-1;
-    }
+    releaseMediaSession();
 
 }
 
@@ -135,6 +127,19 @@ void RtspConnection::handleReadBytes(){
             if(!handleCmdSetup()){
                 handleDisConnect();
                 return;
+            }
+            break;
+
+        case PLAY:
+            if(!handleCmdPlay()){
+                handleDisConnect();
+                return ;
+            }
+            break;
+        case TEARDOWN:
+            if(!handleCmdTeardown()){
+                handleDisConnect();
+                return ;
             }
             break;
 
@@ -189,6 +194,7 @@ bool RtspConnection::parseCseq(std::string& message){
 
     std::string parsedTransport;
     std::string parsedSession;
+    std::string parsedRange;
 
     while(std::getline(stream,line)){
 
@@ -238,14 +244,21 @@ bool RtspConnection::parseCseq(std::string& message){
             }
             parsedSession=value;
         }
+        if(iequals(key,"Range")){
+            if(!parsedRange.empty() || value.empty()){
+                return false;
+            }
+            parsedRange=value;
+        }
 
     }
 
     if(!existCSeq) return false;
 
     mCSeq=parsedCSeq;
-    mSessionId=parsedSession;
+    mRequestSession=parsedSession;
     mTransport=parsedTransport;
+    mRequestRange=parsedRange;
 
     return true;
 }
@@ -320,7 +333,7 @@ bool RtspConnection::handleCmdOption(){
 
         "RTSP/1.0 200 OK\r\n"
         "CSeq: %u\r\n"
-        "Public: OPTIONS,DESCRIBE\r\n"
+        "Public: OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN\r\n"
         "\r\n",
 
         mCSeq
@@ -371,11 +384,11 @@ bool RtspConnection::handleCmdDescribe(){
             if(base.back() != '/')
                 base+='/';
 
-            response="RTSP/1.0 200 OK \r\n";
+            response="RTSP/1.0 200 OK\r\n";
             response+="CSeq: "+std::to_string(mCSeq)+"\r\n";
 
             response+="Content-type: application/sdp\r\n";
-            response+="Content-Base: "+base+" \r\n";
+            response+="Content-Base: "+base+"\r\n";
             response+="Content-Length: "+std::to_string(sdp.size())+"\r\n";
             response+="\r\n"; 
             response+=sdp;
@@ -456,7 +469,7 @@ bool RtspConnection::parseTransport(uint16_t& rtpPort,uint16_t& rtcpPort){
             rtcpPort=static_cast<uint16_t>(port2);
             hasPort=true;
         }else if(iequals(key,"mode")){
-            if(!iequals(value,"PLAY") && !iequals(key,"\"PLAY\"")){
+            if(!iequals(value,"PLAY") && !iequals(value,"\"PLAY\"")){
                 return false;    
             }
         }else{
@@ -581,7 +594,7 @@ bool RtspConnection::handleCmdSetup(){
 
     response+="Session: "+mSessionId+"\r\n";
 
-    response+="Transport: RTP/AVP;unicast";
+    response+="Transport: RTP/AVP;unicast;";
     response+="client_port="+std::to_string(peerRtpPort)+"-"+std::to_string(peerRtcpPort);
 
     response+=";server_port="+std::to_string(localPort)+"-"+std::to_string(localPort+1)+"\r\n";
@@ -591,6 +604,135 @@ bool RtspConnection::handleCmdSetup(){
     return sendMessage(response.data(),static_cast<int>(response.size()))==static_cast<int>(response.size());
 
 }
+
+bool RtspConnection::handleCmdPlay(){
+    // 1. 检查 SETUP 是否完成及 Session 是否匹配
+    if(!mMediaSession || !mRtpInstance || mSessionId.empty() || mRequestSession != mSessionId)
+        return replyStatus("454 Session Not Found");
+    // 2. 检查媒体资源名称
+    std::string name=mSuffix;
+
+    if(!name.empty() && name.back() == '/')
+        name.pop_back();
+    
+    if(name != mMediaSession->getName()){
+        return replyStatus("404 Not Found");
+    }
+
+    // 3. 当前只支持基本播放，不支持 seek
+    if(!mRequestRange.empty() && mRequestRange !="npt=0-"
+            && mRequestRange !="npt=0.000-" && mRequestRange != "npt=now-"){
+        return replyStatus("457 Invalid Range");
+    }
+
+    auto* sink=mMediaSession->getRtpSink(MediaSession::TrackId0);
+
+    if(!sink)
+        return replyStatus("500 Internal Server Error");
+    
+    if(!mPlaying){
+        if(!mMediaSession->addRtpInstance(MediaSession::TrackId0,mRtpInstance.get()))
+            return replyStatus("500 Internal Server Error");
+        
+        if(!sink->isRunning()){
+            if(!sink->start(40)){
+                mMediaSession->removeRtpInstance(MediaSession::TrackId0,mRtpInstance.get());
+
+                return replyStatus("455 Method Not Valid in This State");
+
+            }
+        }
+        mPlaying=true;
+
+    }else if(!sink->isRunning()){
+        return replyStatus("455 Method Not Valid in This State");
+    }
+
+    std::string trackUrl=mUrl;
+
+    if(trackUrl.back() != '/')
+        trackUrl+='/';
+
+    trackUrl +="track0";
+
+    std::string headers;
+
+    headers += "Session: "
+        + mSessionId + "\r\n";
+
+    headers += "RTP-Info: url="
+        + trackUrl
+        + ";seq=" + std::to_string(sink->getNextSeq())
+        + ";rtptime="
+        + std::to_string(sink->getNextTimestamp())
+        + "\r\n";
+
+    return replyStatus("200 OK", headers);
+
+}
+
+void RtspConnection::releaseMediaSession(){
+    if (mPlaying &&
+        mMediaSession &&
+        mRtpInstance) {
+
+        mMediaSession->removeRtpInstance(
+            MediaSession::TrackId0,
+            mRtpInstance.get());
+    }
+
+    mPlaying = false;
+
+    mRtpInstance.reset();
+
+    if (mRtcpFd >= 0) {
+        sockets::close(mRtcpFd);
+        mRtcpFd = -1;
+    }
+
+    mPeerRtcpPort = 0;
+    mMediaSession = nullptr;
+    mSessionId.clear();
+
+}
+
+bool RtspConnection::handleCmdTeardown(){
+
+    if(!mMediaSession || !mRtpInstance || mSessionId.empty() || mRequestSession!= mSessionId)
+        return replyStatus("454 Session Not Found");
+
+    std::string name=mSuffix;
+
+    if (!name.empty() && name.back() == '/')
+        name.pop_back();
+
+    if (name != mMediaSession->getName())
+        return replyStatus("404 Not Found");
+
+    std::string headers="Session: "+mSessionId+"\r\n";
+
+    releaseMediaSession();
+    return replyStatus("200 OK",headers);
+
+
+}
+
+bool RtspConnection::replyStatus(const char* status,const std::string& extraHeaders){
+
+    std::string response=std::string("RTSP/1.0 ") +status+"\r\n";
+
+    response+="CSeq: "+std::to_string(mCSeq)+"\r\n";
+
+    response+=extraHeaders;
+
+    response+="Content-Length: 0\r\n\r\n";
+
+    return sendMessage(response.data(),static_cast<int>(response.size())) == static_cast<int>(response.size());
+
+
+
+}
+
 
 int RtspConnection::sendMessage(void* buf, int size)
 {
