@@ -1,0 +1,27 @@
+# CMake 构建目录
+/build/
+/build-debug/
+/build-release/
+
+# 编译产物
+*.o
+*.a
+*.so
+
+# 历史可执行文件
+/rtsp_server
+/test_epoll
+/test_scheduler
+/test_threadpool
+/test_media
+
+# 日志
+*.log
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 测试输出文件
+/media/received.h264
+/received.h264
