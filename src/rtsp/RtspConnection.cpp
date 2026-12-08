@@ -12,7 +12,7 @@
 #include<utility>
 #include <arpa/inet.h>
 #include <sys/socket.h>
-
+#include<limits>
 namespace{
 
     bool iequals(const std::string& a,const std::string& b){
@@ -408,7 +408,7 @@ bool RtspConnection::handleCmdDescribe(){
 
 }
 
-bool RtspConnection::parseTransport(uint16_t& rtpPort,uint16_t& rtcpPort){
+bool RtspConnection::parseTransport(bool& isTcp,uint16_t& rtpValue,uint16_t& rtcpValue){
 
     std::istringstream stream(mTransport);
 
@@ -419,12 +419,18 @@ bool RtspConnection::parseTransport(uint16_t& rtpPort,uint16_t& rtcpPort){
 
     token = trim(token);
 
-    if(!iequals(token,"RTP/AVP") && !iequals(token,"RTP/AVP/UDP")){
+    if(iequals(token,"RTP/AVP/TCP")){
+        isTcp=true;
+    }else if(iequals(token,"RTP/AVP") || iequals(token,"RTP/AVP/UDP")){
+        isTcp=false;
+    }else{
         return false;
     }
 //Transport: RTP/AVP;unicast;client_port=5000-5001
     bool unicast=false;
     bool hasPort=false;
+
+    const char* pairKey=isTcp?"interleaved":"client_port";
 
     while(std::getline(stream,token,';')){
         token=trim(token);
@@ -454,19 +460,25 @@ bool RtspConnection::parseTransport(uint16_t& rtpPort,uint16_t& rtcpPort){
             std::string p1=value.substr(0,dash);
             std::string p2=value.substr(dash+1);
 
-            uint32_t port1=0;
-            uint32_t port2=0;
+            uint32_t first=0;
+            uint32_t second=0;
 
-            if(!ctou(p1,port1) || !ctou(p2,port2)){
+            if(!ctou(p1,first) || !ctou(p2,second)){
                 return false;
             }
 
-            if(port1 ==0 || port1 >=65535 || port2!=port1+1){
-                return false;
+            if(isTcp){
+                if(first > 255 || second > 255 || first == second){
+                    return false;
+                }
+            }else{
+                if(first ==0 || first >=65535 || second != first +1){
+                    return false;
+                }
             }
 
-            rtpPort=static_cast<uint16_t>(port1);
-            rtcpPort=static_cast<uint16_t>(port2);
+            rtpValue=static_cast<uint16_t>(first);
+            rtcpValue=static_cast<uint16_t>(second);
             hasPort=true;
         }else if(iequals(key,"mode")){
             if(!iequals(value,"PLAY") && !iequals(value,"\"PLAY\"")){
@@ -516,48 +528,56 @@ bool RtspConnection::handleCmdSetup(){
     if(mRtpInstance)
         return replyError("455 Method Not Valid in This State");
     
-    uint16_t peerRtpPort=0;
-    uint16_t peerRtcpPort=0;
+    //解析Transport
+    bool isTcp=false;
+    uint16_t rtpValue=0;
+    uint16_t rtcpValue=0;
 
-    if(!parseTransport(peerRtpPort,peerRtcpPort))
+    if(!parseTransport(isTcp,rtpValue,rtcpValue))
         return replyError("461 Unsupported Transport");
 
-    if(mPeerIp == "0.0.0.0")
-        return replyError("500 Internal Server Error");
-    
+
     try{
 
-        for(uint16_t port=10000;port <10200;port+=2){
+        if(isTcp){
+            mRtpInstance=std::make_unique<RtpInstance>(static_cast<uint8_t>(rtpValue),cbSendRtpPacket,this);
+            mRtcpChannel=rtcpValue;
+        }else{
+            if(mPeerIp == "0.0.0.0")
+                return replyError("500 Internal Server Error");
 
-            std::unique_ptr<RtpInstance> instance;
+            for(uint16_t port=10000;port <10200;port+=2){
 
-            try{
-                instance=std::make_unique<RtpInstance>(mPeerIp,peerRtpPort,port);
-            }catch(const std::system_error& e){
-                if(e.code().value() == EADDRINUSE)
-                    continue;
-                throw;
+                std::unique_ptr<RtpInstance> instance;
+
+                try{
+                    instance=std::make_unique<RtpInstance>(mPeerIp,rtpValue,port);
+                }catch(const std::system_error& e){
+                    if(e.code().value() == EADDRINUSE)
+                        continue;
+                    throw;
+                }
+
+                mRtcpFd=sockets::createUdpSocket();
+
+                if(mRtcpFd<0){
+                    throw std::system_error(errno,std::generic_category(),"create RTCP socket");
+                }
+
+                if(sockets::bind(mRtcpFd,"0.0.0.0",port+1)){
+                    mRtpInstance=std::move(instance);
+                    break;
+                }
+
+                int error=errno;
+                sockets::close(mRtcpFd);
+                mRtcpFd=-1;
+
+                if(error != EADDRINUSE){
+                    throw std::system_error(error,std::generic_category(),"bind RTCP socket");
+                }
+                mPeerRtcpPort=rtcpValue;
             }
-
-            mRtcpFd=sockets::createUdpSocket();
-
-            if(mRtcpFd<0){
-                throw std::system_error(errno,std::generic_category(),"create RTCP socket");
-            }
-
-            if(sockets::bind(mRtcpFd,"0.0.0.0",port+1)){
-                mRtpInstance=std::move(instance);
-                break;
-            }
-
-            int error=errno;
-            sockets::close(mRtcpFd);
-            mRtcpFd=-1;
-
-            if(error != EADDRINUSE){
-                throw std::system_error(error,std::generic_category(),"bind RTCP socket");
-            }
-
         }
 
         if(!mRtpInstance)
@@ -570,7 +590,6 @@ bool RtspConnection::handleCmdSetup(){
 
         mSessionId=std::to_string(id);
         mMediaSession=session;
-        mPeerRtcpPort=peerRtcpPort;
     }catch(const std::exception&){
 
         if(mRtcpFd >= 0){
@@ -594,11 +613,20 @@ bool RtspConnection::handleCmdSetup(){
 
     response+="Session: "+mSessionId+"\r\n";
 
-    response+="Transport: RTP/AVP;unicast;";
-    response+="client_port="+std::to_string(peerRtpPort)+"-"+std::to_string(peerRtcpPort);
 
-    response+=";server_port="+std::to_string(localPort)+"-"+std::to_string(localPort+1)+"\r\n";
 
+    if(isTcp){
+        response+="Transport: RTP/AVP/TCP;unicast;";
+        response+="interleaved="+std::to_string(rtpValue)+"-"+std::to_string(rtcpValue)+"\r\n";
+    }
+    else{
+        response+="Transport: RTP/AVP;unicast;";
+        response+="client_port="+std::to_string(rtpValue)+"-"+std::to_string(rtcpValue);
+        response+=";server_port="+std::to_string(localPort)+"-"+std::to_string(localPort+1)+"\r\n";    
+
+    }
+
+    
     response+="Content-Length: 0\r\n\r\n";
 
     return sendMessage(response.data(),static_cast<int>(response.size()))==static_cast<int>(response.size());
@@ -690,6 +718,7 @@ void RtspConnection::releaseMediaSession(){
         mRtcpFd = -1;
     }
 
+    mRtcpChannel=-1;
     mPeerRtcpPort = 0;
     mMediaSession = nullptr;
     mSessionId.clear();
@@ -733,8 +762,27 @@ bool RtspConnection::replyStatus(const char* status,const std::string& extraHead
 
 }
 
+bool RtspConnection::cbSendRtpPacket(void* arg,const uint8_t* data,size_t size){
 
-int RtspConnection::sendMessage(void* buf, int size)
+    if(!arg || !data || size > static_cast<size_t>(std::numeric_limits<int>::max())){
+        return false;
+    }
+
+    auto* conn=static_cast<RtspConnection*>(arg);
+
+    int len=static_cast<int>(size);
+
+    if(conn->sendMessage(data,len) != len){
+        conn->handleDisConnect();
+        return false;
+    }
+
+    return true;
+
+
+}
+
+int RtspConnection::sendMessage(const void* buf, int size)
 {
     if (!buf || size < 0) {
         return -1;

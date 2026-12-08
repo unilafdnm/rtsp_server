@@ -1,11 +1,14 @@
 #include "RtpInstance.h"
 #include "SocketsOps.h"
 
+#include <array>
+#include <cstring>
 #include <cerrno>
 #include <stdexcept>
 #include <system_error>
 
 RtpInstance::RtpInstance(const std::string& peerIp,uint16_t peerPort,uint16_t loaclPort)
+    :mLocalPort(loaclPort)
 {
 
     in_addr addr{};
@@ -44,6 +47,17 @@ RtpInstance::RtpInstance(const std::string& peerIp,uint16_t peerPort,uint16_t lo
     }
 
 }
+
+RtpInstance::RtpInstance(uint8_t channel,TcpSendCallback cb,void* arg)
+    :mChannel(channel),mTcpSendCallback(cb),mTcpSendArg(arg)
+{
+    if(!cb){
+        throw std::invalid_argument("invalid TCP send callback");
+    }
+
+}
+
+
 RtpInstance::~RtpInstance(){
 
     if(mFd >=0 ){
@@ -55,6 +69,27 @@ RtpInstance::~RtpInstance(){
 
 
 bool RtpInstance::sendPacket(const RtpPacket& packet){
+
+    if(mTcpSendCallback){
+        constexpr size_t headerSize=4;
+
+        std::array<uint8_t,headerSize+RtpPacket::HEADER_SIZE+RtpPacket::MAX_PAYLOAD_SIZE> frame{};
+
+        size_t len=packet.size();
+
+        if(len > 0xffff || frame.size()-headerSize < len){
+            return false;
+        }
+
+        frame[0]=0x24;
+        frame[1]=mChannel;
+        frame[2]=len>>8;
+        frame[3]=static_cast<uint8_t>(len);
+        std::memcpy(frame.data()+4,packet.data(),packet.size());
+        
+        return mTcpSendCallback(mTcpSendArg,frame.data(),len+headerSize);
+
+    }
 
     int ret;
     do{

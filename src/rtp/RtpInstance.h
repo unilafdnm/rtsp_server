@@ -9,7 +9,15 @@
 class RtpInstance{
 
 public:
+
+    using TcpSendCallback=bool (*)(void*,const uint8_t*,size_t);
+
+    //UDP模式
     RtpInstance(const std::string& peerIp,uint16_t peerPort,uint16_t loaclPort=0);
+    
+    //TCP模式
+    RtpInstance(uint8_t channel,TcpSendCallback cb,void* arg);
+    
     ~RtpInstance();
 
     RtpInstance(const RtpInstance&)=delete;
@@ -21,10 +29,14 @@ public:
 
 
 private:
+    //UDP相关
     int mFd=-1;
-
     Ipv4Address mPeerAddr;
-
     uint16_t mLocalPort=0;
+
+    //TCP相关
+    uint8_t mChannel=0;
+    TcpSendCallback mTcpSendCallback=nullptr;
+    void* mTcpSendArg=nullptr;
 
 };

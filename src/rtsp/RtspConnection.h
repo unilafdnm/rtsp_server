@@ -43,7 +43,7 @@ private:
     bool handleCmdOption();
     bool handleCmdDescribe();
     
-    bool parseTransport(uint16_t& rtpPort,uint16_t& rtcpPort);
+    bool parseTransport(bool& isTcp,uint16_t& rtpPort,uint16_t& rtcpPort);
     bool handleCmdSetup();
 
     bool handleCmdPlay();
@@ -55,7 +55,9 @@ private:
 
 
 
-    int sendMessage(void* buf,int size);
+    static bool cbSendRtpPacket(void* arg,const uint8_t* data,size_t size);
+
+    int sendMessage(const void* buf,int size);
     int sendMessage();
 
 
@@ -81,6 +83,8 @@ private:
     std::unique_ptr<RtpInstance> mRtpInstance;
 
     int mRtcpFd=-1;
+
+    int mRtcpChannel=-1;
 
     bool mPlaying=false;
 
