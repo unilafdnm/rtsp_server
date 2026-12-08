@@ -8,7 +8,6 @@
 #include <system_error>
 
 RtpInstance::RtpInstance(const std::string& peerIp,uint16_t peerPort,uint16_t loaclPort)
-    :mLocalPort(loaclPort)
 {
 
     in_addr addr{};

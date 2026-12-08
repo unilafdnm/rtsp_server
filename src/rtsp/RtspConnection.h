@@ -54,6 +54,7 @@ private:
     bool replyStatus(const char* status,const std::string& extraHeaders="");
 
 
+    bool handleRtpOverTcp();
 
     static bool cbSendRtpPacket(void* arg,const uint8_t* data,size_t size);
 

@@ -95,6 +95,13 @@ RtspConnection::~RtspConnection(){
 void RtspConnection::handleReadBytes(){
 
     while(mInputBuffer.readableBytes() > 0){
+
+        if(mInputBuffer.peek()[0] == '$'){
+            if(!handleRtpOverTcp())
+                return;
+            continue;
+        }
+
         const char* delimiter="\r\n\r\n";
 
         const char* end=std::search(mInputBuffer.peek(),mInputBuffer.beginWrite()
@@ -449,7 +456,7 @@ bool RtspConnection::parseTransport(bool& isTcp,uint16_t& rtpValue,uint16_t& rtc
         std::string key= trim(token.substr(0,pos));
         std::string value= trim(token.substr(pos+1));
 
-        if(iequals(key,"client_port")){
+        if(iequals(key,pairKey)){
             if(hasPort) return false;
 
             auto dash=value.find("-");
@@ -759,6 +766,33 @@ bool RtspConnection::replyStatus(const char* status,const std::string& extraHead
     return sendMessage(response.data(),static_cast<int>(response.size())) == static_cast<int>(response.size());
 
 
+
+}
+
+bool RtspConnection::handleRtpOverTcp(){
+
+    if(mInputBuffer.readableBytes() < 4){
+        return false;
+    }
+
+    const auto* buf=reinterpret_cast<const uint8_t*>(mInputBuffer.peek());
+    uint8_t channel=buf[1];
+
+    uint16_t rtcpSize=(static_cast<uint16_t>(buf[2])<<8)|buf[3];
+
+    int frameSize=4+rtcpSize;
+
+    if(mRtcpChannel < 0 || mRtcpChannel != channel || rtcpSize < 4){
+        handleDisConnect();
+        return false;
+    }
+
+    if(mInputBuffer.readableBytes() < frameSize)
+        return false;
+
+    mInputBuffer.retrieve(frameSize);
+
+    return true;
 
 }
 
