@@ -47,7 +47,7 @@ void AACFileSink::handleFrame(const AVFrame& frame){
 
     //当前采用一个AAC AU 对应一个RTP包
 
-    if(size > 0x1FFFF || size > MAX_PAYLOAD_SIZE-AU_HEADER_SIZE){
+    if(size > 0x1FFF || size > MAX_PAYLOAD_SIZE-AU_HEADER_SIZE){
         throw std::runtime_error("AAC AU too large");
     }
 

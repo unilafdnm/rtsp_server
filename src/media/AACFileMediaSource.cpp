@@ -20,7 +20,7 @@ bool AACFileMediaSource::parseAdtsHeader(const uint8_t* data,AdtsHeader& header)
 
     header.protectionAbsent=data[1]&0x01;
 
-    header.profile=(data[2]>>6)-1;
+    header.profile=(data[2]>>6) & 0x03;
 
 
     header.samplingFreqIndex=(data[2]>>2)&0x0f;
@@ -69,6 +69,8 @@ AACFileMediaSource::AACFileMediaSource(UsageEnvironment* env,const std::string& 
     mAudioObjectType=header.profile+1;
 
     mFps=mSampleRate / 1024;
+    mAudioObjectType=header.profile+1;
+    mChannels=header.channelCfg;
 
     mFile.clear();
     mFile.seekg(0,std::ios::beg);
@@ -92,7 +94,7 @@ size_t AACFileMediaSource::readAacFrame(AVFrame& frame){
         throw std::runtime_error("AAC file read failed");
     }
 
-    if(mFile.gcount()==0 || mFile.eof()){
+    if(mFile.gcount()==0 && mFile.eof()){
         return 0;
     }
 

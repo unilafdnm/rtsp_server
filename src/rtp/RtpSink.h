@@ -18,6 +18,8 @@ public:
 
     bool start(Timer::TimeInterval intervalMs);
 
+    bool startPrecise(uint32_t samplePerFrame,uint32_t clockRate);
+
     void stop();
 
     bool isRunning()const{
@@ -52,6 +54,12 @@ private:
 
     void handleTimeout();
 
+    bool sheduleNextFrame();
+    bool mPrecise=false;
+    Timer::TimeStamp mStartTime=0;
+    uint64_t mFrameIndex=0;
+    uint32_t mSamplesPerFrame=0;
+    uint32_t mClockRate=0;
 
 private:
     UsageEnvironment* mEnv;

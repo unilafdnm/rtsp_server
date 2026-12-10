@@ -48,10 +48,13 @@ add_library(rtsp_core STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/rtp/RtpInstance.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/rtp/RtpSink.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/rtp/H264FileSink.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/rtp/AACFileSink.cpp
 
     # RTSP 模块
     ${CMAKE_CURRENT_SOURCE_DIR}/src/rtsp/RtspConnection.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/rtsp/RtspServer.cpp
+
+
 )
 
 target_include_directories(rtsp_core PUBLIC
@@ -90,6 +93,9 @@ if(BUILD_TESTING)
 
     # add_executable(test_scheduler tests/test_scheduler.cpp)
     # target_link_libraries(test_scheduler PRIVATE rtsp_core)
+
+    add_executable(test_aac tests/test_aac.cpp)
+    target_link_libraries(test_aac PRIVATE rtsp_core)
 
     add_executable(test_threadpool tests/test_threadpool.cpp)
     target_link_libraries(test_threadpool PRIVATE rtsp_core)

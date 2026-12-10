@@ -40,13 +40,56 @@ bool RtpSink::start(Timer::TimeInterval intervalMs){
         return false;
     }
 
+
+    mPrecise=false;
+
     mTimerId=mEnv->scheduler()->addTimedEventRunEvery(&mTimerEvent,intervalMs);
 
     return mTimerId!=0;
 
 }
 
+bool RtpSink::startPrecise(uint32_t samplesPerFrame,uint32_t clockRate){
+    if(mTimerId != 0 || mFinished || !mSendCallback || samplesPerFrame ==0 || clockRate == 0){
+        return false;
+    }
+
+    if(static_cast<uint64_t>(samplesPerFrame)*1000 < clockRate){
+        return false;
+    }
+
+    mPrecise=true;
+
+    mSamplesPerFrame=samplesPerFrame;
+    mClockRate=clockRate;
+
+    mStartTime = Timer::getCurTime();
+    mFrameIndex=1;
+
+    if(!sheduleNextFrame()){
+        mPrecise=false;
+        return false;
+    }
+    
+    return true;
+}
+
+bool RtpSink::sheduleNextFrame(){
+
+    uint64_t elapsed=mFrameIndex*mSamplesPerFrame*1000ULL/mClockRate;
+
+    Timer::TimeStamp when=mStartTime+static_cast<Timer::TimeStamp>(elapsed);
+
+    mTimerId=mEnv->scheduler()->addTimedEventRunAt(&mTimerEvent,when);
+
+    return mTimerId != 0;
+    
+}
+
 void RtpSink::stop(){
+
+
+    mPrecise=false;
 
     if(mTimerId!=0){
         mEnv->scheduler()->removeTimedVent(mTimerId);
@@ -61,6 +104,15 @@ void RtpSink::cbTimeout(void* arg)
 
     try {
         sink->handleTimeout();
+
+        if(sink->mPrecise && !sink->mFinished && sink->isRunning()){
+            sink->mFrameIndex++;
+        }
+
+        if(!sink->sheduleNextFrame()){
+            throw std::runtime_error("schedule next frame failed");
+        }
+
     }
     catch (const std::exception& e) {
         std::cerr << "RTP sink: " << e.what() << '\n';
