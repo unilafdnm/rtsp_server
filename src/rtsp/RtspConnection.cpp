@@ -583,8 +583,8 @@ bool RtspConnection::handleCmdSetup(){
                 if(error != EADDRINUSE){
                     throw std::system_error(error,std::generic_category(),"bind RTCP socket");
                 }
-                mPeerRtcpPort=rtcpValue;
             }
+            mPeerRtcpPort=rtcpValue;
         }
 
         if(!mRtpInstance)
@@ -608,6 +608,7 @@ bool RtspConnection::handleCmdSetup(){
         mMediaSession=nullptr;
         mSessionId.clear();
         mPeerRtcpPort=0;
+        mRtcpChannel=-1;
         return replyError("500 Internal Server Error");
 
 

@@ -41,6 +41,7 @@ add_library(rtsp_core STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/media/H264FileMediaSource.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/media/MediaSession.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/media/MediaSessionManager.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/media/AACFileMediaSource.cpp
 
     # RTP 模块
     ${CMAKE_CURRENT_SOURCE_DIR}/src/rtp/Rtp.cpp
