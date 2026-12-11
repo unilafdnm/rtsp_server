@@ -2,6 +2,8 @@
 
 #include"TcpConnection.h"
 #include"RtpInstance.h"
+#include<MediaSession.h>
+#include<array>
 #include<string>
 #include<cstdint>
 #include <algorithm>
@@ -11,6 +13,20 @@
 
 class RtspServer;
 class MediaSession;
+
+struct TrackTransport{
+
+    std::unique_ptr<RtpInstance> mRtpInstance;
+
+    int mRtcpFd=-1;
+    int mRtpChannel=-1;
+    int mRtcpChannel=-1;
+
+    uint16_t mPeerRtcpPort=0;
+    bool mPlaying=false;
+
+};
+
 
 class RtspConnection:public TcpConnection{
 
@@ -81,17 +97,12 @@ private:
 
     MediaSession* mMediaSession=nullptr;
 
-    std::unique_ptr<RtpInstance> mRtpInstance;
-
-    int mRtcpFd=-1;
-
-    int mRtcpChannel=-1;
-
-    bool mPlaying=false;
 
     std::string mRequestRange;
 
     uint16_t mPeerRtcpPort=0;
+
+    std::array<TrackTransport,MediaSession::TrackIdMax> mTracks;
 
 };
 

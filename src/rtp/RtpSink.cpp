@@ -107,11 +107,14 @@ void RtpSink::cbTimeout(void* arg)
 
         if(sink->mPrecise && !sink->mFinished && sink->isRunning()){
             sink->mFrameIndex++;
+
+            if(!sink->sheduleNextFrame()){
+                throw std::runtime_error("schedule next frame failed");
+            }
+
         }
 
-        if(!sink->sheduleNextFrame()){
-            throw std::runtime_error("schedule next frame failed");
-        }
+
 
     }
     catch (const std::exception& e) {

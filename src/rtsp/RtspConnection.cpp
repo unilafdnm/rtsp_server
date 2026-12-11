@@ -4,6 +4,7 @@
 #include"MediaSession.h"
 #include"MediaSessionManager.h"
 #include"RtpSink.h"
+#include"AACFileSink.h"
 #include<sstream>
 #include<stdio.h>
 #include<random>
@@ -503,55 +504,86 @@ bool RtspConnection::parseTransport(bool& isTcp,uint16_t& rtpValue,uint16_t& rtc
 
 bool RtspConnection::handleCmdSetup(){
     
-    auto replyError=[this](const char* status){
-        std::string response=std::string("RTSP/1.0 ")+status+"\r\n"
-        +"CSeq: "+std::to_string(mCSeq)+"\r\n"
-        +"Content-Length: 0\r\n\r\n";
-
-        return sendMessage(response.data(),static_cast<int>(response.size()))==static_cast<int>(response.size());
-    };
-
     auto pos=mSuffix.rfind('/');
 
-    if(pos == std::string::npos)    return false;
+    if(pos == std::string::npos){
+        return replyStatus("404 Not Found");
+    }
 
     std::string name=mSuffix.substr(0,pos);
-    std::string track=mSuffix.substr(pos+1);
+    std::string trackname=mSuffix.substr(pos+1);
 
-    if(track != "track0")
-        return replyError("404 Not found");
+    MediaSession::TrackId trackId;
+    
+    if(trackname == "track0"){
+        trackId=MediaSession::TrackId0;
+    }else if(trackname == "track1"){
+        trackId=MediaSession::TrackId1;
+    }else{
+        return replyStatus("404 Not Found");
+    }
+
+    auto& track=mTracks[trackId];
     
     auto* manager=mRtspServer->mSessMgr;
     if(!manager)
-        return replyError("500 Internal Server Error");
+        return replyStatus("500 Internal Server Error");
 
     auto* session=manager->lookupMediaSession(name);
-    if(!session || !session->getRtpSink(MediaSession::TrackId0))
-        return replyError("404 Not Found");
+    if(!session || !session->getRtpSink(trackId))
+        return replyStatus("404 Not Found");
 
     if(!mRequestSession.empty() && mRequestSession != mSessionId)
-        return replyError("454 Session Not Found");
+        return replyStatus("454 Session Not Found");
     
-    if(mRtpInstance)
-        return replyError("455 Method Not Valid in This State");
+    if(track.mRtpInstance)
+        return replyStatus("455 Method Not Valid in This State");
     
-    //解析Transport
+    for(const auto& other : mTracks){
+
+        if(other.mPlaying){
+            return replyStatus("455 Method Not Valid in this State");
+        }
+
+    }
+
+    //解析Transport Transport: RTP/AVP/TCP;unicast;interleaved=0-1
     bool isTcp=false;
     uint16_t rtpValue=0;
     uint16_t rtcpValue=0;
 
     if(!parseTransport(isTcp,rtpValue,rtcpValue))
-        return replyError("461 Unsupported Transport");
+        return replyStatus("461 Unsupported Transport");
 
+    // 5. 检查 TCP 通道冲突
+    if(isTcp){
 
+        for(const auto& other:mTracks){
+            if(rtpValue == other.mRtpChannel || rtpValue == other.mRtcpChannel || rtcpValue == other.mRtpChannel
+                    || rtcpValue == other.mRtcpChannel)
+            {
+                return replyStatus("461 Unsupported Transport");
+            }
+        }
+    }
+
+    // 暂时保存本次 SETUP 创建的资源
+    std::unique_ptr<RtpInstance> instance;
+
+    int rtcpFd = -1;
+
+    std::string sessionId;
+    std::string headers;
     try{
 
         if(isTcp){
-            mRtpInstance=std::make_unique<RtpInstance>(static_cast<uint8_t>(rtpValue),cbSendRtpPacket,this);
-            mRtcpChannel=rtcpValue;
+            // 6. 创建 TCP RtpInstance
+            instance=std::make_unique<RtpInstance>(static_cast<uint8_t>(rtpValue),cbSendRtpPacket,this);
         }else{
+
+            // 7. 创建 UDP RTP 和 RTCP Socket
             if(mPeerIp == "0.0.0.0")
-                return replyError("500 Internal Server Error");
+                return replyStatus("500 Internal Server Error");
 
             for(uint16_t port=10000;port <10200;port+=2){
 
@@ -565,85 +597,83 @@ bool RtspConnection::handleCmdSetup(){
                     throw;
                 }
 
-                mRtcpFd=sockets::createUdpSocket();
+                rtcpFd=sockets::createUdpSocket();
 
-                if(mRtcpFd<0){
+                if(rtcpFd<0){
                     throw std::system_error(errno,std::generic_category(),"create RTCP socket");
                 }
 
-                if(sockets::bind(mRtcpFd,"0.0.0.0",port+1)){
-                    mRtpInstance=std::move(instance);
+                if(sockets::bind(rtcpFd,"0.0.0.0",port+1)){
+                    instance=std::move(instance);
                     break;
                 }
 
                 int error=errno;
-                sockets::close(mRtcpFd);
-                mRtcpFd=-1;
+                sockets::close(rtcpFd);
+                rtcpFd=-1;
 
                 if(error != EADDRINUSE){
                     throw std::system_error(error,std::generic_category(),"bind RTCP socket");
                 }
             }
-            mPeerRtcpPort=rtcpValue;
+            if(!instance)
+                return replyStatus("500 Internal Server Error");
+        }
+        // 8. 仅首次 SETUP 生成 Session ID
+        sessionId=mSessionId;
+
+        if(sessionId.empty()){
+            std::random_device rd{};
+            uint64_t id=static_cast<uint32_t>(rd());
+            id<<=32;
+            id|=static_cast<uint32_t>(rd());
+            sessionId=std::to_string(id);
         }
 
-        if(!mRtpInstance)
-            return replyError("500 Internal Server Error");
 
-        std::random_device rd{};
-        uint64_t id=static_cast<uint32_t>(rd());
-        id<<=32;
-        id|=static_cast<uint32_t>(rd());
+        headers="Session: "+sessionId+"\r\n";
 
-        mSessionId=std::to_string(id);
-        mMediaSession=session;
+        if(isTcp){
+            headers+="Transport: RTP/AVP/TCP;unicast;";
+            headers+="interleaved="+std::to_string(rtpValue)+"-"+std::to_string(rtcpValue)+"\r\n";
+        }else{
+            uint16_t localPort=instance->getLocalPort();
+            headers+="Transport: RTP/AVP;unicast;";
+            headers+="client_port="+std::to_string(rtpValue)+"-"+std::to_string(rtcpValue);
+            headers+=";server_port="+std::to_string(localPort)+"-"+std::to_string(localPort+1)+"\r\n";
+        }
+
+        //--------------------------
+
     }catch(const std::exception&){
 
-        if(mRtcpFd >= 0){
-            sockets::close(mRtcpFd);
-            mRtcpFd=-1;
+        if(rtcpFd >=0 ){
+            sockets::close(rtcpFd);
+            return replyStatus("500 Internal Server Error");
         }
 
-        mRtpInstance.reset();
-        mMediaSession=nullptr;
-        mSessionId.clear();
-        mPeerRtcpPort=0;
-        mRtcpChannel=-1;
-        return replyError("500 Internal Server Error");
-
-
     }
 
-    uint16_t localPort=mRtpInstance->getLocalPort();
 
-    std::string response="RTSP/1.0 200 OK\r\n";
-    response+="CSeq: "+std::to_string(mCSeq)+"\r\n";
-
-    response+="Session: "+mSessionId+"\r\n";
-
-
+    track.mRtpInstance=std::move(instance);
+    track.mRtcpFd=rtcpFd;
 
     if(isTcp){
-        response+="Transport: RTP/AVP/TCP;unicast;";
-        response+="interleaved="+std::to_string(rtpValue)+"-"+std::to_string(rtcpValue)+"\r\n";
+        track.mRtcpChannel=rtcpValue;
+        track.mRtpChannel=rtpValue;
+    }else{
+        track.mPeerRtcpPort=rtcpValue;
     }
-    else{
-        response+="Transport: RTP/AVP;unicast;";
-        response+="client_port="+std::to_string(rtpValue)+"-"+std::to_string(rtcpValue);
-        response+=";server_port="+std::to_string(localPort)+"-"+std::to_string(localPort+1)+"\r\n";    
-
-    }
-
+    mMediaSession=session;
+    mSessionId.swap(sessionId);
     
-    response+="Content-Length: 0\r\n\r\n";
-
-    return sendMessage(response.data(),static_cast<int>(response.size()))==static_cast<int>(response.size());
+    return replyStatus("200 OK", headers);
 
 }
 
 bool RtspConnection::handleCmdPlay(){
     // 1. 检查 SETUP 是否完成及 Session 是否匹配
-    if(!mMediaSession || !mRtpInstance || mSessionId.empty() || mRequestSession != mSessionId)
+    if(!mMediaSession  || mSessionId.empty() || mRequestSession != mSessionId)
         return replyStatus("454 Session Not Found");
     // 2. 检查媒体资源名称
     std::string name=mSuffix;
@@ -661,81 +691,159 @@ bool RtspConnection::handleCmdPlay(){
         return replyStatus("457 Invalid Range");
     }
 
-    auto* sink=mMediaSession->getRtpSink(MediaSession::TrackId0);
+    std::array<RtpSink*,MediaSession::TrackIdMax> sinks{};
 
-    if(!sink)
-        return replyStatus("500 Internal Server Error");
-    
-    if(!mPlaying){
-        if(!mMediaSession->addRtpInstance(MediaSession::TrackId0,mRtpInstance.get()))
-            return replyStatus("500 Internal Server Error");
+    uint32_t audioSampleRate = 0;
+
+    std::string baseUrl=mUrl;
+
+    if(baseUrl.back() != '/')
+        baseUrl+='/';
+
+    std::string headers="Session: "+mSessionId+"\r\n";
+    headers+="RTP-Info: ";
+
+    bool hasTrack=false;
+
+    for(int i=0;i<MediaSession::TrackIdMax;i++){
+
+        auto& track=mTracks[i];
+
+        if(!track.mRtpInstance)
+            continue;
         
-        if(!sink->isRunning()){
-            if(!sink->start(40)){
-                mMediaSession->removeRtpInstance(MediaSession::TrackId0,mRtpInstance.get());
+        auto trackId=static_cast<MediaSession::TrackId>(i);
+        auto* sink=mMediaSession->getRtpSink(trackId);
 
-                return replyStatus("455 Method Not Valid in This State");
-
-            }
+        if(!sink){
+            return replyStatus("500 Internal Server Error");
         }
-        mPlaying=true;
 
-    }else if(!sink->isRunning()){
-        return replyStatus("455 Method Not Valid in This State");
+        if(track.mPlaying && !sink->isRunning()){
+            return replyStatus("455 Method Not Valid in this State");
+        }
+
+        if(trackId == MediaSession::TrackId1){
+            auto* audioSink=static_cast<AACFileSink*>(sink);
+            if(!audioSink){
+                return replyStatus("500 Internal Server Error");
+            }
+            audioSampleRate=audioSink->getSampleRate();
+        }
+
+        sinks[i]=sink;
+        // 生成当前轨道的 RTP-Info
+        if(hasTrack)
+            headers+=",";
+
+        headers+="url="+baseUrl+"track"+std::to_string(i);
+        headers+=";seq="+std::to_string(sink->getNextSeq());
+
+        headers+=";rtptime="+std::to_string(sink->getNextTimestamp());
+
+        hasTrack=true;
+
     }
 
-    std::string trackUrl=mUrl;
+    if(!hasTrack){
+        return replyStatus("455 Method Not Valid in this State");
+    }
 
-    if(trackUrl.back() != '/')
-        trackUrl+='/';
+    headers+="\r\n";
 
-    trackUrl +="track0";
+    std::array<bool,MediaSession::TrackIdMax> added{};
 
-    std::string headers;
+    const char* error=nullptr;
 
-    headers += "Session: "
-        + mSessionId + "\r\n";
+    try{
+        // 5. 注册 RTP 实例并启动 Sink
+        for(int i=0;i<MediaSession::TrackIdMax;i++){
 
-    headers += "RTP-Info: url="
-        + trackUrl
-        + ";seq=" + std::to_string(sink->getNextSeq())
-        + ";rtptime="
-        + std::to_string(sink->getNextTimestamp())
-        + "\r\n";
+            auto& track=mTracks[i];
+            auto* sink=sinks[i];
+
+            if(!sink || track.mPlaying)
+                continue;
+
+            auto trackId=static_cast<MediaSession::TrackId>(i);
+
+            if(!mMediaSession->addRtpInstance(trackId,track.mRtpInstance.get())){
+                error="500 Internal Server Error";
+                break;
+            }
+            added[i]=true;
+
+            if(sink->isRunning()){
+                continue;
+            }
+            bool started=false;
+
+            if(trackId == MediaSession::TrackId0){
+                started=sink->start(40);
+            }else{
+                started=sink->startPrecise(1024,audioSampleRate);
+            }
+
+            if(!started){
+                error="455 Method Not Valid in This State";
+                break;
+            }
+        }
+    }catch(const std::exception&){
+        error = "500 Internal Server Error";
+    }
+
+
+
+    // 6. PLAY 失败，撤销本次新增的分发关系
+    if(error){
+
+        for(int i=0;i<MediaSession::TrackIdMax;i++){
+            if(!added[i]){
+                continue;
+            }
+            auto& track=mTracks[i];
+            mMediaSession->removeRtpInstance(static_cast<MediaSession::TrackId>(i),track.mRtpInstance.get());
+            track.mPlaying=false;
+        }
+        return replyStatus(error);
+    }
 
     return replyStatus("200 OK", headers);
 
 }
 
 void RtspConnection::releaseMediaSession(){
-    if (mPlaying &&
-        mMediaSession &&
-        mRtpInstance) {
 
-        mMediaSession->removeRtpInstance(
-            MediaSession::TrackId0,
-            mRtpInstance.get());
+    for(int i=0;i<MediaSession::TrackIdMax;i++){
+
+        auto& track=mTracks[i];
+        auto trackId=static_cast<MediaSession::TrackId>(i);
+        // 1. 从媒体分发列表中移除
+        if(track.mPlaying && mMediaSession && track.mRtpInstance){
+            mMediaSession->removeRtpInstance(trackId,track.mRtpInstance.get());
+        }
+        // 2. 销毁 RTP 实例
+        track.mRtpInstance.reset();
+        // 3. 关闭 RTCP UDP Socket
+        if(track.mRtcpFd >= 0){
+            sockets::close(track.mRtcpFd);
+            track.mRtcpFd=-1;
+        }
+
+        track.mPlaying=false;
+        track.mPeerRtcpPort=0;
+        track.mRtcpChannel=-1;
+        track.mRtpChannel=-1;
+
     }
 
-    mPlaying = false;
-
-    mRtpInstance.reset();
-
-    if (mRtcpFd >= 0) {
-        sockets::close(mRtcpFd);
-        mRtcpFd = -1;
-    }
-
-    mRtcpChannel=-1;
-    mPeerRtcpPort = 0;
-    mMediaSession = nullptr;
-    mSessionId.clear();
 
 }
 
 bool RtspConnection::handleCmdTeardown(){
 
-    if(!mMediaSession || !mRtpInstance || mSessionId.empty() || mRequestSession!= mSessionId)
+    if(!mMediaSession  || mSessionId.empty() || mRequestSession!= mSessionId)
         return replyStatus("454 Session Not Found");
 
     std::string name=mSuffix;
@@ -783,7 +891,17 @@ bool RtspConnection::handleRtpOverTcp(){
 
     int frameSize=4+rtcpSize;
 
-    if(mRtcpChannel < 0 || mRtcpChannel != channel || rtcpSize < 4){
+    int trackIndex=-1;
+
+    for(int i=0;i<MediaSession::TrackIdMax;i++){
+        if(mTracks[i].mRtpInstance && mTracks[i].mRtcpChannel == channel){
+            trackIndex=i;
+            break;
+        }
+    }
+
+
+    if(trackIndex == -1 || rtcpSize < 4){
         handleDisConnect();
         return false;
     }

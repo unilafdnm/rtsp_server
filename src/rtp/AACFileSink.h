@@ -14,6 +14,10 @@ public:
 
     std::string getAttribute()const override;
 
+    int getSampleRate()const{
+        return mSampleRate;
+    }
+
 
 protected:
     void handleFrame(const AVFrame& frame)override;
