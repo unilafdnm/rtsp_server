@@ -23,9 +23,22 @@ public:
     RtpInstance(const RtpInstance&)=delete;
     RtpInstance& operator=(const RtpInstance&)=delete;
 
+    ssize_t recvPacket(uint8_t* data,size_t capacity);
+    int getFd()const{
+        return mFd;
+    }
+
     bool sendPacket(const RtpPacket& packet);
 
     uint16_t getLocalPort()const;
+
+    uint32_t getPacketCount()const{
+        return mPacketCount;
+    }
+
+    uint32_t getOctetCount()const{
+        return mOctetCount;
+    }
 
 
 private:
@@ -38,5 +51,9 @@ private:
     uint8_t mChannel=0;
     TcpSendCallback mTcpSendCallback=nullptr;
     void* mTcpSendArg=nullptr;
+
+    uint32_t mPacketCount=0;
+    uint32_t mOctetCount=0;
+
 
 };

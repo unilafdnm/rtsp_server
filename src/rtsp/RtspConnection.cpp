@@ -533,9 +533,12 @@ bool RtspConnection::handleCmdSetup(){
     if(!session || !session->getRtpSink(trackId))
         return replyStatus("404 Not Found");
 
-    if(!mRequestSession.empty() && mRequestSession != mSessionId)
+    if(mRequestSession != mSessionId)
         return replyStatus("454 Session Not Found");
-    
+    if(mMediaSession && mMediaSession != session){
+        return replyStatus("455 Method Not Valid in This State");
+    }
+
     if(track.mRtpInstance)
         return replyStatus("455 Method Not Valid in This State");
     
@@ -586,8 +589,6 @@ bool RtspConnection::handleCmdSetup(){
                 return replyStatus("500 Internal Server Error");
 
             for(uint16_t port=10000;port <10200;port+=2){
-
-                std::unique_ptr<RtpInstance> instance;
 
                 try{
                     instance=std::make_unique<RtpInstance>(mPeerIp,rtpValue,port);
@@ -649,8 +650,9 @@ bool RtspConnection::handleCmdSetup(){
 
         if(rtcpFd >=0 ){
             sockets::close(rtcpFd);
-            return replyStatus("500 Internal Server Error");
         }
+
+        return replyStatus("500 Internal Server Error");
 
     }
 
@@ -724,7 +726,7 @@ bool RtspConnection::handleCmdPlay(){
         }
 
         if(trackId == MediaSession::TrackId1){
-            auto* audioSink=static_cast<AACFileSink*>(sink);
+            auto* audioSink=dynamic_cast<AACFileSink*>(sink);
             if(!audioSink){
                 return replyStatus("500 Internal Server Error");
             }
@@ -772,6 +774,8 @@ bool RtspConnection::handleCmdPlay(){
                 break;
             }
             added[i]=true;
+
+            track.mPlaying=true;
 
             if(sink->isRunning()){
                 continue;
@@ -838,6 +842,8 @@ void RtspConnection::releaseMediaSession(){
 
     }
 
+    mMediaSession=nullptr;
+    mSessionId.clear();
 
 }
 

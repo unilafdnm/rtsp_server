@@ -49,6 +49,7 @@ add_library(rtsp_core STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/rtp/RtpSink.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/rtp/H264FileSink.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/rtp/AACFileSink.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/rtp/Rtcp.cpp
 
     # RTSP 模块
     ${CMAKE_CURRENT_SOURCE_DIR}/src/rtsp/RtspConnection.cpp

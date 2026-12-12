@@ -3,6 +3,7 @@
 #include "MediaSource.h"
 #include "Rtp.h"
 #include "TimerEvent.h"
+#include"Rtcp.h"
 
 class RtpSink{
 
@@ -34,9 +35,18 @@ public:
         return mTimestamp;
     }
 
+    uint32_t getSsrc()const{
+        return mSsrc;
+    }
+    bool getSenderTime(uint64_t& ntpTimestamp,uint32_t& rtpTimestamp)const;
+
     virtual std::string getMediaDescription(uint16_t port)const=0;
 
     virtual std::string getAttribute()const =0;
+
+    virtual uint32_t getClockRate()const=0;
+
+
 
 protected:
     RtpSink(UsageEnvironment* env,MediaSource* source,uint8_t payloadType);
@@ -72,6 +82,9 @@ private:
 
     TimerEvent mTimerEvent;
     Timer::TimerId mTimerId=0;
+
+    Timer::TimeStamp mRtcpBaseTime=0;
+    uint32_t mRtcpBaseTimestamp=0;
 
     bool mFinished=false;
 

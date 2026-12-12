@@ -18,6 +18,10 @@ public:
         return mSampleRate;
     }
 
+    uint32_t getClockRate()const override{
+        return static_cast<uint32_t>(mSampleRate);
+    }
+
 
 protected:
     void handleFrame(const AVFrame& frame)override;

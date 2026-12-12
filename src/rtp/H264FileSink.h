@@ -12,6 +12,9 @@ public:
     std::string getMediaDescription(uint16_t port) const override;
     std::string getAttribute()const override;
 
+    uint32_t getClockRate()const override{
+        return 90000;
+    }
 
 protected:
     void handleFrame(const AVFrame& frame)override;

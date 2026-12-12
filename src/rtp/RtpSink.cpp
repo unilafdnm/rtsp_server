@@ -43,6 +43,10 @@ bool RtpSink::start(Timer::TimeInterval intervalMs){
 
     mPrecise=false;
 
+    // 建立 RTP 时钟基准
+    mRtcpBaseTime=Timer::getCurTime();
+    mRtcpBaseTimestamp=mTimestamp;
+
     mTimerId=mEnv->scheduler()->addTimedEventRunEvery(&mTimerEvent,intervalMs);
 
     return mTimerId!=0;
@@ -66,6 +70,11 @@ bool RtpSink::startPrecise(uint32_t samplesPerFrame,uint32_t clockRate){
     mStartTime = Timer::getCurTime();
     mFrameIndex=1;
 
+
+    mRtcpBaseTime=mStartTime;
+    mRtcpBaseTimestamp=mTimestamp;
+
+
     if(!sheduleNextFrame()){
         mPrecise=false;
         return false;
@@ -85,6 +94,28 @@ bool RtpSink::sheduleNextFrame(){
     return mTimerId != 0;
     
 }
+
+bool RtpSink::getSenderTime(uint64_t& ntpTimestamp,uint32_t& rtpTimestamp)const{
+
+    if(!isRunning()){
+        return false;
+    }
+
+    auto now=Timer::getCurTime();
+    auto unixMs=Timer::getCurTimestamp();
+
+    if(now < mRtcpBaseTime || unixMs < 0){
+        return false;
+    }
+
+    uint64_t elapsed=static_cast<uint64_t>(now - mRtcpBaseTime);
+
+    ntpTimestamp=rtcp::unixMsToNtp(unixMs);
+    rtpTimestamp=rtcp::rtpTimestampAfter(mRtcpBaseTime,elapsed,getClockRate());
+
+    return true;
+}
+
 
 void RtpSink::stop(){
 
