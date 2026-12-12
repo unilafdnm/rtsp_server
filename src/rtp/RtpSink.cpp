@@ -111,7 +111,7 @@ bool RtpSink::getSenderTime(uint64_t& ntpTimestamp,uint32_t& rtpTimestamp)const{
     uint64_t elapsed=static_cast<uint64_t>(now - mRtcpBaseTime);
 
     ntpTimestamp=rtcp::unixMsToNtp(unixMs);
-    rtpTimestamp=rtcp::rtpTimestampAfter(mRtcpBaseTime,elapsed,getClockRate());
+    rtpTimestamp=rtcp::rtpTimestampAfter(mRtcpBaseTimestamp,elapsed,getClockRate());
 
     return true;
 }

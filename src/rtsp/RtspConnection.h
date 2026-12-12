@@ -3,6 +3,8 @@
 #include"TcpConnection.h"
 #include"RtpInstance.h"
 #include"RtcpInstance.h"
+#include "TimerEvent.h"
+#include "Timer.h"
 #include<MediaSession.h>
 #include<array>
 #include<string>
@@ -88,6 +90,14 @@ private:
 
     void handleRtcpPacket(MediaSession::TrackId trackId,const uint8_t* data,size_t size);
 
+
+    bool startRtcpTimer();
+    void stopRtcpTimer();
+
+    static void cbRtcpTimeout(void* arg);
+    void handleRtcpTimeout();
+
+
 private:
 
     RtspServer* mRtspServer;
@@ -112,6 +122,11 @@ private:
     uint16_t mPeerRtcpPort=0;
 
     std::array<TrackTransport,MediaSession::TrackIdMax> mTracks;
+
+    TimerEvent mRtcpTimerEvent;
+
+    Timer::TimerId mRtcpTimerId = 0;
+
 
 };
 

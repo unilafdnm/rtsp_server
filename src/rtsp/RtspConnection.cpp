@@ -85,6 +85,8 @@ RtspConnection::RtspConnection(RtspServer* rtspServer,int clientFd)
     ,mCSeq(0)
 {
     mPeerIp=sockets::getPeerIp(clientFd);
+    mRtcpTimerEvent.setArg(this);
+    mRtcpTimerEvent.setTimeoutCallback(cbRtcpTimeout);
 }
 
 RtspConnection::~RtspConnection(){
@@ -599,7 +601,7 @@ bool RtspConnection::handleCmdSetup(){
                     auto rtcp=std::make_unique<RtcpInstance>(mPeerIp,rtcpValue,port+1);
 
                     instance = std::move(rtp);
-                    rtcp = std::move(rtcp);
+                    rtcpInstance = std::move(rtcp);
                     break;
 
                 }catch(const std::system_error& e){
@@ -658,7 +660,7 @@ bool RtspConnection::handleCmdSetup(){
 
     //资源全部准备成功后，再注册UDP读事件
     if(rtcpEvent){
-        if(mEnv->scheduler()->addIoEvent(rtcpEvent.get())){
+        if(!mEnv->scheduler()->addIoEvent(rtcpEvent.get())){
             return replyStatus("500 Internal Server Error");
         }
     }
@@ -668,7 +670,6 @@ bool RtspConnection::handleCmdSetup(){
     track.mRtpInstance=std::move(instance);
     track.mRtcpInstance=std::move(rtcpInstance);
     track.mRtcpIOEvent=std::move(rtcpEvent);
-    track.mRtpInstance=std::move(instance);
 
     if(isTcp){
         track.mRtcpChannel=rtcpValue;
@@ -806,7 +807,15 @@ bool RtspConnection::handleCmdPlay(){
         error = "500 Internal Server Error";
     }
 
-
+    if (!error) {
+        try {
+            if (!startRtcpTimer()) {
+                error = "500 Internal Server Error";
+            }
+        } catch (const std::exception&) {
+            error = "500 Internal Server Error";
+        }
+    }
 
     // 6. PLAY 失败，撤销本次新增的分发关系
     if(error){
@@ -827,7 +836,7 @@ bool RtspConnection::handleCmdPlay(){
 }
 
 void RtspConnection::releaseMediaSession(){
-
+    stopRtcpTimer();
     for(int i=0;i<MediaSession::TrackIdMax;i++){
 
         auto& track=mTracks[i];
@@ -1040,4 +1049,90 @@ void RtspConnection::cbRtcpError(void* arg)
     auto* conn = static_cast<RtspConnection*>(arg);
 
     conn->handleDisConnect();
+}
+
+
+bool RtspConnection::startRtcpTimer(){
+
+    if(mRtcpTimerId != 0){
+        return true;
+    }
+
+    mRtcpTimerId=mEnv->scheduler()->addTimedEventRunEvery(&mRtcpTimerEvent,2000);
+
+    return mRtcpTimerId != 0;
+
+}
+
+void RtspConnection::stopRtcpTimer(){
+
+
+    if(mRtcpTimerId == 0){
+        return;
+    }
+
+    if(!mEnv->scheduler()->removeTimedVent(mRtcpTimerId)){
+        std::terminate();
+    }
+
+    mRtcpTimerId = 0;
+
+
+}
+
+void RtspConnection::cbRtcpTimeout(void* arg){
+
+    auto* conn=static_cast<RtspConnection*>(arg);
+    conn->handleRtcpTimeout();
+
+}
+
+void RtspConnection::handleRtcpTimeout(){
+
+    if(!mMediaSession){
+        return ;
+    }
+
+    for(int i=0;i<MediaSession::TrackIdMax;i++){
+
+        auto& track=mTracks[i];
+        if(!track.mPlaying || !track.mRtcpInstance || !track.mRtpInstance){
+            continue;
+        }
+
+        auto trackId=static_cast<MediaSession::TrackId>(i);
+
+        auto* sink=mMediaSession->getRtpSink(trackId);
+
+        if(!sink){
+            continue;
+        }
+
+        uint64_t ntpTimestamp=0;
+        uint32_t rtpTimestamp=0;
+
+        if(!sink->getSenderTime(ntpTimestamp,rtpTimestamp)){
+            continue;
+        }
+        auto* rtp=track.mRtpInstance.get();
+
+        RtcpPacket packet;
+
+        if(!packet.setSenderReport(sink->getSsrc(),ntpTimestamp,rtpTimestamp,rtp->getPacketCount()
+                ,rtp->getOctetCount())){
+            continue;
+        }
+
+        if(!packet.appendSdesCname("rtsp-server@localhost")){
+            continue;
+        }
+
+        if(!track.mRtcpInstance->sendPacket(packet)){
+            continue;
+        }
+
+    }
+
+
+
 }
