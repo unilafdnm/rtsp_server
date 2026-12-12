@@ -14,7 +14,7 @@ namespace rtcp{
         uint32_t sourceSsrc=0;
 
         uint8_t fractionLast=0;
-        uint32_t cumulativeLost;
+        int32_t cumulativeLost=0;
         uint32_t extendedHighestSeq=0;
 
         uint32_t jitter=0;
@@ -27,7 +27,7 @@ namespace rtcp{
     uint32_t ntpMiddle32(uint64_t ntp);
 
     bool calculateRttMs(uint64_t arrivalNtp,const ReceiverReport& report,double& rttMs);
-
+    
     uint64_t unixMsToNtp(uint64_t unixMs);
 
     uint32_t rtpTimestampAfter(uint32_t base,uint64_t elapsedMs,uint64_t clockRate);

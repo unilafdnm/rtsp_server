@@ -120,7 +120,7 @@ bool rtcp::parseReceiverReports(const uint8_t* data,size_t size,std::vector<Rece
                 int32_t lost=(int32_t(b[5])<<16) | (int32_t(b[6])<<8) |(b[7]);
 
                 if(lost & 0x800000){
-                    lost -=0x10000000;
+                    lost -=0x1000000;
                 }
 
                 report.cumulativeLost=lost;

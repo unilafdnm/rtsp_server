@@ -23,7 +23,6 @@ public:
     RtpInstance(const RtpInstance&)=delete;
     RtpInstance& operator=(const RtpInstance&)=delete;
 
-    ssize_t recvPacket(uint8_t* data,size_t capacity);
     int getFd()const{
         return mFd;
     }
