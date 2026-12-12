@@ -19,6 +19,16 @@ class MediaSession;
 
 struct TrackTransport{
 
+    struct SentSr{
+        uint32_t lsr=0;
+        Timer::TimeStamp sendTime=0;
+    };
+
+    std::array<SentSr,8> mSentSrHittory{};
+
+    size_t mNextSrIndex = 0;
+
+
     std::unique_ptr<RtpInstance> mRtpInstance;
     std::unique_ptr<RtcpInstance> mRtcpInstance;
 

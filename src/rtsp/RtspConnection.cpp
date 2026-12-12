@@ -860,6 +860,8 @@ void RtspConnection::releaseMediaSession(){
         track.mPlaying=false;
         track.mRtcpChannel=-1;
         track.mRtpChannel=-1;
+        track.mSentSrHittory = {};
+        track.mNextSrIndex = 0;
 
     }
 
@@ -995,12 +997,91 @@ int RtspConnection::sendMessage(){
 
 void RtspConnection::handleRtcpPacket(MediaSession::TrackId trackId,const uint8_t* data,size_t size){
 
+    //获取RR到达时间
+    auto arrivalMs = Timer::getCurTimestamp();
+    auto arrivalMono=Timer::getCurTime();
+
+    if(arrivalMs < 0) return;
+
+    uint64_t arrivalNtp=rtcp::unixMsToNtp(static_cast<uint64_t>(arrivalMs));
+
+    // 2. 检查当前轨道状态
+    auto& track = mTracks[trackId];
+    if (!track.mPlaying ||!mMediaSession ||!track.mRtpInstance ||!track.mRtcpInstance) {
+        return;
+    }
+
+    auto* sink =
+    mMediaSession->getRtpSink(trackId);
+
+    if (!sink)
+        return;
+
+    uint32_t clockRate = sink->getClockRate();
+
+    if (clockRate == 0)
+        return;
+
     std::vector<rtcp::ReceiverReport> reports;
     if(!rtcp::parseReceiverReports(data,size,reports)){
         return;
     }
 
-    std::printf("[RTCP] track=%d, report blocks=%zu\n",static_cast<int>(trackId),reports.size());
+    for(const auto& report : reports){
+
+        if(report.sourceSsrc != sink->getSsrc()){
+            continue;
+        }
+
+        double lossRate=report.fractionLast*100.0/256.0;
+
+        double jitterMs=report.jitter*1000.0/clockRate;
+
+        bool matched=false;
+
+        if(report.lsr != 0){
+
+            for(const auto& record : track.mSentSrHittory){
+                if(record.lsr != report.lsr){
+                    continue;
+                }
+
+                if(arrivalMono < record.sendTime) continue;
+
+                auto elapsed=arrivalMono - record.sendTime;
+                if(elapsed <= 20000){
+                    matched = true;
+                    break;
+                }
+
+            }
+        }
+
+        //计算RTT
+        double rttMs=0.0;
+        bool hasRtt=matched && rtcp::calculateRttMs(arrivalNtp,report,rttMs);
+
+                // 7. 输出反馈统计
+        std::printf(
+            "[RTCP RR] track=%d "
+            "reporter=%u "
+            "loss=%.2f%% "
+            "cumulativeLost=%d "
+            "jitter=%.2fms ",
+            static_cast<int>(trackId),
+            report.reporterSsrc,
+            lossRate,
+            report.cumulativeLost,
+            jitterMs
+        );
+
+        if (hasRtt) {
+            std::printf("rtt=%.2fms\n",rttMs);
+        } else {
+            std::printf("rtt=N/A\n");
+        }
+    }
+
 }
 
 void RtspConnection::handleRtcpRead(MediaSession::TrackId trackId){
@@ -1130,6 +1211,13 @@ void RtspConnection::handleRtcpTimeout(){
         if(!track.mRtcpInstance->sendPacket(packet)){
             continue;
         }
+
+        auto& record = track.mSentSrHittory[track.mNextSrIndex];
+
+        record.lsr=rtcp::ntpMiddle32(ntpTimestamp);
+        record.sendTime = Timer::getCurTime();
+
+        track.mNextSrIndex = (track.mNextSrIndex + 1) % track.mSentSrHittory.size();
 
     }
 
