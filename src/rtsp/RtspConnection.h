@@ -2,6 +2,7 @@
 
 #include"TcpConnection.h"
 #include"RtpInstance.h"
+#include"RtcpInstance.h"
 #include<MediaSession.h>
 #include<array>
 #include<string>
@@ -17,12 +18,13 @@ class MediaSession;
 struct TrackTransport{
 
     std::unique_ptr<RtpInstance> mRtpInstance;
+    std::unique_ptr<RtcpInstance> mRtcpInstance;
 
-    int mRtcpFd=-1;
+    std::unique_ptr<IOEvent> mRtcpIOEvent;
+
     int mRtpChannel=-1;
     int mRtcpChannel=-1;
 
-    uint16_t mPeerRtcpPort=0;
     bool mPlaying=false;
 
 };
@@ -78,6 +80,13 @@ private:
     int sendMessage();
 
 
+    static void cbRtcpReadTrack0(void* arg);
+    static void cbRtcpReadTrack1(void* arg);
+    static void cbRtcpError(void* arg);
+
+    void handleRtcpRead(MediaSession::TrackId trackId);
+
+    void handleRtcpPacket(MediaSession::TrackId trackId,const uint8_t* data,size_t size);
 
 private:
 

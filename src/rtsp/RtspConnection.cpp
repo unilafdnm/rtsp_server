@@ -572,16 +572,20 @@ bool RtspConnection::handleCmdSetup(){
 
     // 暂时保存本次 SETUP 创建的资源
     std::unique_ptr<RtpInstance> instance;
-
-    int rtcpFd = -1;
+    std::unique_ptr<RtcpInstance> rtcpInstance;
+    std::unique_ptr<IOEvent> rtcpEvent;
 
     std::string sessionId;
     std::string headers;
+
+
+
     try{
 
         if(isTcp){
             // 6. 创建 TCP RtpInstance
             instance=std::make_unique<RtpInstance>(static_cast<uint8_t>(rtpValue),cbSendRtpPacket,this);
+            rtcpInstance=std::make_unique<RtcpInstance>(static_cast<uint8_t>(rtcpValue),cbSendRtpPacket,this);
         }else{
 
             // 7. 创建 UDP RTP 和 RTCP Socket
@@ -591,33 +595,21 @@ bool RtspConnection::handleCmdSetup(){
             for(uint16_t port=10000;port <10200;port+=2){
 
                 try{
-                    instance=std::make_unique<RtpInstance>(mPeerIp,rtpValue,port);
+                    auto rtp=std::make_unique<RtpInstance>(mPeerIp,rtpValue,port);
+                    auto rtcp=std::make_unique<RtcpInstance>(mPeerIp,rtcpValue,port+1);
+
+                    instance = std::move(rtp);
+                    rtcp = std::move(rtcp);
+                    break;
+
                 }catch(const std::system_error& e){
                     if(e.code().value() == EADDRINUSE)
                         continue;
                     throw;
                 }
 
-                rtcpFd=sockets::createUdpSocket();
-
-                if(rtcpFd<0){
-                    throw std::system_error(errno,std::generic_category(),"create RTCP socket");
-                }
-
-                if(sockets::bind(rtcpFd,"0.0.0.0",port+1)){
-                    instance=std::move(instance);
-                    break;
-                }
-
-                int error=errno;
-                sockets::close(rtcpFd);
-                rtcpFd=-1;
-
-                if(error != EADDRINUSE){
-                    throw std::system_error(error,std::generic_category(),"bind RTCP socket");
-                }
             }
-            if(!instance)
+            if(!instance || !rtcpInstance)
                 return replyStatus("500 Internal Server Error");
         }
         // 8. 仅首次 SETUP 生成 Session ID
@@ -642,30 +634,47 @@ bool RtspConnection::handleCmdSetup(){
             headers+="Transport: RTP/AVP;unicast;";
             headers+="client_port="+std::to_string(rtpValue)+"-"+std::to_string(rtcpValue);
             headers+=";server_port="+std::to_string(localPort)+"-"+std::to_string(localPort+1)+"\r\n";
+        
+            //创建UDP RTCP读事件
+            rtcpEvent=std::make_unique<IOEvent>(rtcpInstance->getFd(),this);
+            if (trackId == MediaSession::TrackId0) {
+                rtcpEvent->setReadCallback(cbRtcpReadTrack0);
+            } else {
+                rtcpEvent->setReadCallback(cbRtcpReadTrack1);
+            }
+            rtcpEvent->setErrorCallback(cbRtcpError);
+            rtcpEvent->enableReadHandling();
+
         }
 
         //--------------------------
 
     }catch(const std::exception&){
 
-        if(rtcpFd >=0 ){
-            sockets::close(rtcpFd);
-        }
-
         return replyStatus("500 Internal Server Error");
 
     }
 
 
+    //资源全部准备成功后，再注册UDP读事件
+    if(rtcpEvent){
+        if(mEnv->scheduler()->addIoEvent(rtcpEvent.get())){
+            return replyStatus("500 Internal Server Error");
+        }
+    }
+
+
+    //提交本次SETUP资源
     track.mRtpInstance=std::move(instance);
-    track.mRtcpFd=rtcpFd;
+    track.mRtcpInstance=std::move(rtcpInstance);
+    track.mRtcpIOEvent=std::move(rtcpEvent);
+    track.mRtpInstance=std::move(instance);
 
     if(isTcp){
         track.mRtcpChannel=rtcpValue;
         track.mRtpChannel=rtpValue;
-    }else{
-        track.mPeerRtcpPort=rtcpValue;
     }
+
     mMediaSession=session;
     mSessionId.swap(sessionId);
     
@@ -829,14 +838,17 @@ void RtspConnection::releaseMediaSession(){
         }
         // 2. 销毁 RTP 实例
         track.mRtpInstance.reset();
-        // 3. 关闭 RTCP UDP Socket
-        if(track.mRtcpFd >= 0){
-            sockets::close(track.mRtcpFd);
-            track.mRtcpFd=-1;
+
+        if(track.mRtcpIOEvent){
+            if(!mEnv->scheduler()->removeIOEvent(track.mRtcpIOEvent.get())){
+                    std::fprintf(stderr,"Failed to remove RTCP IOEvent\n");
+                    std::terminate();
+            }
+            track.mRtcpIOEvent.reset();
         }
 
+        track.mRtcpInstance.reset();
         track.mPlaying=false;
-        track.mPeerRtcpPort=0;
         track.mRtcpChannel=-1;
         track.mRtpChannel=-1;
 
@@ -915,6 +927,9 @@ bool RtspConnection::handleRtpOverTcp(){
     if(mInputBuffer.readableBytes() < frameSize)
         return false;
 
+    // 本节新增：处理 RTCP 负载
+    handleRtcpPacket(static_cast<MediaSession::TrackId>(trackIndex),buf + 4,rtcpSize);
+
     mInputBuffer.retrieve(frameSize);
 
     return true;
@@ -967,4 +982,62 @@ int RtspConnection::sendMessage(){
 
     return 0;
 
+}
+
+void RtspConnection::handleRtcpPacket(MediaSession::TrackId trackId,const uint8_t* data,size_t size){
+
+    std::vector<rtcp::ReceiverReport> reports;
+    if(!rtcp::parseReceiverReports(data,size,reports)){
+        return;
+    }
+
+    std::printf("[RTCP] track=%d, report blocks=%zu\n",static_cast<int>(trackId),reports.size());
+}
+
+void RtspConnection::handleRtcpRead(MediaSession::TrackId trackId){
+
+    auto& track=mTracks[trackId];
+    if(!track.mRtcpInstance){
+        return;
+    }
+
+    std::array<uint8_t,65536> buffer;
+
+    ssize_t n =track.mRtcpInstance->recvPacket(buffer.data(),buffer.size());
+
+    if(n > 0){
+        handleRtcpPacket(trackId,buffer.data(),n);
+        return;
+    }
+
+    if(n == 0){
+        return ;
+    }
+
+    if(errno == EAGAIN || errno == EWOULDBLOCK || errno == EMSGSIZE){
+        return;
+    }
+    handleDisConnect();
+
+}
+
+void RtspConnection::cbRtcpReadTrack0(void* arg)
+{
+    auto* conn = static_cast<RtspConnection*>(arg);
+
+    conn->handleRtcpRead(MediaSession::TrackId0);
+}
+
+void RtspConnection::cbRtcpReadTrack1(void* arg)
+{
+    auto* conn = static_cast<RtspConnection*>(arg);
+
+    conn->handleRtcpRead(MediaSession::TrackId1);
+}
+
+void RtspConnection::cbRtcpError(void* arg)
+{
+    auto* conn = static_cast<RtspConnection*>(arg);
+
+    conn->handleDisConnect();
 }
