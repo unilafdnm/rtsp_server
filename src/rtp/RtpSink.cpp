@@ -24,6 +24,9 @@ RtpSink::RtpSink(UsageEnvironment* env,MediaSource* source,uint8_t payloadType)
 }
 RtpSink::~RtpSink(){
     stop();
+
+    mSource->stopPrefetch();
+
 }
 
 void RtpSink::setSendPacketCallback(SendPacketCallback cb,void* arg){
@@ -40,6 +43,9 @@ bool RtpSink::start(Timer::TimeInterval intervalMs){
         return false;
     }
 
+    if(!mSource->startPrefetch()){
+        return false;
+    }
 
     mPrecise=false;
 
@@ -59,6 +65,10 @@ bool RtpSink::startPrecise(uint32_t samplesPerFrame,uint32_t clockRate){
     }
 
     if(static_cast<uint64_t>(samplesPerFrame)*1000 < clockRate){
+        return false;
+    }
+
+    if(!mSource->startPrefetch()){
         return false;
     }
 
@@ -97,7 +107,7 @@ bool RtpSink::sheduleNextFrame(){
 
 bool RtpSink::getSenderTime(uint64_t& ntpTimestamp,uint32_t& rtpTimestamp)const{
 
-    if(!isRunning()){
+    if(!isRunning() || mWaitingFrame){
         return false;
     }
 
@@ -119,8 +129,8 @@ bool RtpSink::getSenderTime(uint64_t& ntpTimestamp,uint32_t& rtpTimestamp)const{
 
 void RtpSink::stop(){
 
-
     mPrecise=false;
+    mWaitingFrame=false;
 
     if(mTimerId!=0){
         mEnv->scheduler()->removeTimedVent(mTimerId);
@@ -134,18 +144,29 @@ void RtpSink::cbTimeout(void* arg)
     auto* sink = static_cast<RtpSink*>(arg);
 
     try {
-        sink->handleTimeout();
+        bool consumed=sink->handleTimeout();
+        if (!sink->mPrecise ||sink->mFinished ||!sink->isRunning()) {
+            return;
+        }
 
-        if(sink->mPrecise && !sink->mFinished && sink->isRunning()){
-            sink->mFrameIndex++;
+        if(!consumed){
 
-            if(!sink->sheduleNextFrame()){
-                throw std::runtime_error("schedule next frame failed");
+            sink->mTimerId = sink->mEnv->scheduler()->addTimedEventRunAfter(&sink->mTimerEvent,5);
+
+            if(sink->mTimerId == 0){
+                throw std::runtime_error("schedule retry failed");
             }
+            return;
 
         }
 
-
+        // 成功消费媒体帧后才推进帧序号
+        ++sink->mFrameIndex;
+        if (!sink->sheduleNextFrame()) {
+            throw std::runtime_error(
+                "schedule next frame failed"
+            );
+        }
 
     }
     catch (const std::exception& e) {
@@ -160,29 +181,63 @@ void RtpSink::cbTimeout(void* arg)
     }
 }
 
-void RtpSink::handleTimeout(){
+bool RtpSink::handleTimeout(){
 
-    AVFrame* frame=mSource->getFrame();
+    AVFrame* frame=nullptr;
 
-    if(!frame){
-        mSource->readFrame();
-        frame=mSource->getFrame();
-    }
+    auto state=mSource->tryGetFrame(frame);
 
-    if(!frame){
-        mFinished=true;
+    switch (state)
+    {
+    case MediaSource::FrameState::Waiting:
+        mWaitingFrame=true;
         stop();
-        return;
+        return false;
+
+    case MediaSource::FrameState::End:
+        mFinished=true;
+        return false;
+
+    case MediaSource::FrameState::Error:{
+        auto error = mSource->getReadError();
+        if (error) {
+            std::rethrow_exception(error);
+        }
+
+        throw std::runtime_error(
+            "media source read failed"
+        );
     }
 
-    try{
+    case MediaSource::FrameState::Ready:
+        break;
+    }
+
+     // 从暂时缺帧状态恢复
+    if(mWaitingFrame){
+
+        auto now=Timer::getCurTime();
+        mRtcpBaseTime=now;
+        mRtcpBaseTimestamp = mTimestamp;
+
+        if(mPrecise){
+            mStartTime = now;
+            mFrameIndex = 0;
+        }
+
+        mWaitingFrame = false;
+
+    }
+    try {
         handleFrame(*frame);
-    }catch(...){
+    } catch (...) {
         mSource->putFrame(frame);
         throw;
     }
 
     mSource->putFrame(frame);
+
+    return true;
 
 
 }

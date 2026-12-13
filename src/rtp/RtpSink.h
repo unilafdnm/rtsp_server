@@ -62,7 +62,7 @@ protected:
 private:
     static void cbTimeout(void* arg);
 
-    void handleTimeout();
+    bool handleTimeout();
 
     bool sheduleNextFrame();
     bool mPrecise=false;
@@ -87,6 +87,9 @@ private:
     uint32_t mRtcpBaseTimestamp=0;
 
     bool mFinished=false;
+
+    bool mWaitingFrame=false;
+    
 
     SendPacketCallback mSendCallback=nullptr;
     void* mSendArg=nullptr;

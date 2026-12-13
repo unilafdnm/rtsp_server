@@ -1,4 +1,6 @@
 #include"MediaSource.h"
+#include <condition_variable>
+#include <exception>
 
 MediaSource::MediaSource(UsageEnvironment* env,int fps)
         :mEnv(env),mFps(fps)
@@ -29,7 +31,7 @@ bool MediaSource::startPrefetch(){
 
 void MediaSource::scheduleReadLocked(){
 
-    if(!mPrefetchEnabled || mReadPending || mEof || mInputQueue.empty())
+    if(!mPrefetchEnabled || mReadPending || mEof || mReadError || mInputQueue.empty())
         return;
 
     mReadPending=true;
