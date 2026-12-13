@@ -143,6 +143,7 @@ void AACFileMediaSource::readFrame(){
         frame->mFrameSize=readAacFrame(*frame);
 
         if(frame->mFrameSize == 0){
+            markEof();
             putFrame(frame);
             return;
         }

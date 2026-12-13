@@ -18,20 +18,39 @@ struct AVFrame
 class MediaSource{
 
 public:
+
+    enum class FrameState{
+        Ready,
+        Waiting,
+        End,
+        Error
+    };
+
+
     virtual ~MediaSource()=default;
     virtual void readFrame()=0;
 
     AVFrame* getFrame();
 
+    FrameState tryGetFrame(AVFrame*& frame);
+
+
     void putFrame(AVFrame* frame);
 
     int getFps()const;
+
+    bool startPrefetch();
+    void stopPrefetch();
+
+    std::exception_ptr getReadError();
+
 
 protected:
     MediaSource(UsageEnvironment* env,int fps);
 
     static void cbReadFrame(void* arg);
 
+    void markEof();
 
 protected:
     UsageEnvironment* mEnv;
@@ -48,5 +67,17 @@ protected:
     std::mutex mMutex;
 
     ThreadPool::Task mTask;
+
+private:
+    void scheduleReadLocked();
+    std::condition_variable mReadCv;
+
+    bool mPrefetchEnabled = false;
+    bool mReadPending = false;
+
+    bool mEof=false;
+
+    std::exception_ptr mReadError;
+
 
 };

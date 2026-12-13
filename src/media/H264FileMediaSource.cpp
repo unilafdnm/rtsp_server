@@ -30,6 +30,7 @@ void H264FileMediaSource::readFrame(){
     try{
         frame->mFrameSize=readAccessUnit(*frame);
         if(frame->mFrameSize==0){
+            markEof();
             putFrame(frame);
             return;
         }
