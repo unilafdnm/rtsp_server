@@ -2,6 +2,10 @@
 
 #include<sys/socket.h>
 #include<unistd.h>
+#include <cstring>
+#include <limits>
+#include <stdexcept>
+#include <new>
 
 const int Buffer::initialiSize = 1024;
 const char* Buffer::KCRLF = "\r\n";
@@ -100,15 +104,33 @@ void Buffer::ensureWriteableBytes(int len){
 }
 void Buffer::makeSpace(int len){
 
-    if(prependableBytes() + writeableBytes() < len){
-        mBufferSize=mWriteIndexl+len;
-        mBuffer=static_cast<char*>(realloc(mBuffer,mBufferSize));
-    }else{
-        int readSz=readableBytes();
-        std::copy(begin()+mReadIndex,begin()+mWriteIndexl,begin());
-        mReadIndex=0;
-        mWriteIndexl=readSz;
+    int readable = readableBytes();
+
+    if(len < 0 || len > std::numeric_limits<int>::max() - readable){
+        throw std::length_error("buffer size overflow");
     }
+
+    //压缩未压缩的数据
+    if(mReadIndex > 0){
+        std::memmove(begin(),peek(),readable);
+        mReadIndex=0;
+        mWriteIndexl = readable;
+    }
+
+    if(writeableBytes() >= len){
+        return;
+    }
+
+    int newSize = readable + len;
+
+    char* newBuffer=static_cast<char*>(std::realloc(mBuffer,newSize));
+
+    if(!newBuffer){
+        throw std::bad_alloc();
+    }
+
+    mBuffer = newBuffer;
+    mBufferSize = newSize;
 
 }
 

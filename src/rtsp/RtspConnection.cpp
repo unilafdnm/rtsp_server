@@ -969,7 +969,7 @@ bool RtspConnection::cbSendRtpPacket(void* arg,const uint8_t* data,size_t size){
 
 int RtspConnection::sendMessage(const void* buf, int size)
 {
-    if (!buf || size < 0) {
+    if (isClosing() || !buf || size < 0) {
         return -1;
     }
 
@@ -977,21 +977,47 @@ int RtspConnection::sendMessage(const void* buf, int size)
         return 0;
     }
 
-    mOutBuffer.append(buf, size);
+    int pending = mOutBuffer.readableBytes();
 
+    if(pending > MAX_PENDING_OUTPUT || size > MAX_WRITE_PER_ENENT - pending){
+        std::fprintf(stderr,"[Backpressure] fd=%d ""pending=%d incoming=%d\n",mClientFd,pending,size);
+
+        handleDisConnect();
+
+        return -1;
+    }
+
+    try{
+        mOutBuffer.append(buf,size);
+    }catch(const std::exception&){
+        handleDisConnect();
+        return -1;
+    }
     enableWriteHandling();
+    if(isClosing()){
+        return -1;
+    }
 
     return size;
 }
 
 int RtspConnection::sendMessage(){
 
-    if(mOutBuffer.readableBytes() > 0){
-        enableWriteHandling();
-        return mOutBuffer.readableBytes();
+    if (isClosing()) {
+        return -1;
     }
 
-    return 0;
+    int pending = mOutBuffer.readableBytes();
+
+    if (pending > 0) {
+        enableWriteHandling();
+
+        if (isClosing()) {
+            return -1;
+        }
+    }
+
+    return pending;
 
 }
 

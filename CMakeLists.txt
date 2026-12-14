@@ -90,11 +90,37 @@ include(CTest)
 
 if(BUILD_TESTING)
 
-    # add_executable(test_epoll tests/test_epoll.cpp)
-    # target_link_libraries(test_epoll PRIVATE rtsp_core)
+    add_executable(test_prefetch
+        tests/test_prefetch.cpp
+    )
 
-    # add_executable(test_scheduler tests/test_scheduler.cpp)
-    # target_link_libraries(test_scheduler PRIVATE rtsp_core)
+    target_link_libraries(test_prefetch
+        PRIVATE rtsp_core
+    )
+
+    add_test(NAME prefetch
+        COMMAND test_prefetch
+    )
+
+    set_tests_properties(prefetch
+        PROPERTIES TIMEOUT 10
+    )
+
+    add_executable(test_async_media
+        tests/test_async_media.cpp
+    )
+
+    target_link_libraries(test_async_media
+        PRIVATE rtsp_core
+    )
+
+    add_test(NAME async_media
+        COMMAND test_async_media
+    )
+
+    set_tests_properties(async_media
+        PROPERTIES TIMEOUT 20
+    )
 
     add_executable(test_aac tests/test_aac.cpp)
     target_link_libraries(test_aac PRIVATE rtsp_core)

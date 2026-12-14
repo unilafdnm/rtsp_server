@@ -26,6 +26,7 @@ RtpSink::RtpSink(UsageEnvironment* env,MediaSource* source,uint8_t payloadType)
 
     mNotifyIoEvent = std::make_unique<IOEvent>(mSource->getNotifyFd(),this);
     mNotifyIoEvent->setReadCallback(cbFrameReady);
+    mNotifyIoEvent->enableReadHandling();
 
     if(!mEnv->scheduler()->addIoEvent(mNotifyIoEvent.get())){
         throw std::runtime_error("register media eventfd failed");
@@ -61,7 +62,7 @@ void RtpSink::setSendPacketCallback(SendPacketCallback cb,void* arg){
 
 bool RtpSink::start(Timer::TimeInterval intervalMs){
 
-    if(mTimerId != 0 || intervalMs == 0 || mFinished || !mSendCallback ){
+    if(mRunning|| intervalMs == 0 || mFinished || !mSendCallback ){
         return false;
     }
 
@@ -77,16 +78,17 @@ bool RtpSink::start(Timer::TimeInterval intervalMs){
     mRtcpBaseTime=Timer::getCurTime();
     mRtcpBaseTimestamp=mTimestamp;
 
-    mTimerId=mEnv->scheduler()->addTimedEventRunEvery(&mTimerEvent,intervalMs);
+    mTimerId=mEnv->scheduler()->addTimedEventRunAfter(&mTimerEvent,intervalMs);
 
     mRunning = mTimerId != 0;
+
 
     return mRunning;
 
 }
 
 bool RtpSink::startPrecise(uint32_t samplesPerFrame,uint32_t clockRate){
-    if(mTimerId != 0 || mFinished || !mSendCallback || samplesPerFrame ==0 || clockRate == 0){
+    if(mRunning || mFinished || !mSendCallback || samplesPerFrame ==0 || clockRate == 0){
         return false;
     }
 
@@ -176,7 +178,7 @@ void RtpSink::scheduleFollowingFrame(){
     if(mPrecise){
         ++mFrameIndex;
 
-        if(sheduleNextFrame()){
+        if(!sheduleNextFrame()){
             throw std::runtime_error("schedule AAC frame failed");
         }
 
@@ -244,7 +246,6 @@ void RtpSink::handleFrameReady(){
 
     do{
         n = ::read(mSource->getNotifyFd(),&value,sizeof(value));
-
     }while(n<0 && errno == EINTR);
 
     if (n < 0 &&

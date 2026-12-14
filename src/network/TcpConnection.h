@@ -16,6 +16,13 @@ public:
     void setDisConnectCallback(DisConnectCallback cb,void* arg);
 
 protected:
+
+    bool isClosing()const noexcept{
+        return mClosing;
+    }
+    static constexpr int MAX_PENDING_OUTPUT=1024*1024;
+    static constexpr int MAX_WRITE_PER_ENENT=64*1024;
+
     void enableReadHandling();
     void enableWriteHandling();
 
@@ -34,6 +41,7 @@ private:
     static void readCallback(void* arg);
     static void writeCallback(void* arg);
     static void errorCallback(void* arg);
+    bool mClosing=false;
 
 
 protected:

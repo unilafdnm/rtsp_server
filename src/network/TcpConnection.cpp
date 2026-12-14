@@ -1,6 +1,7 @@
 #include "TcpConnection.h"
 #include "SocketsOps.h"
-
+#include <algorithm>
+#include <exception>
 #include <cerrno>
 #include <stdexcept>
 TcpConnection::TcpConnection(UsageEnvironment* env,int clientFd)
@@ -52,7 +53,7 @@ void TcpConnection::enableReadHandling(){
 }
 void TcpConnection::enableWriteHandling(){
 
-    if(mClientIOEvent->getEvent() & IOEvent::EVENT_WRITE){
+    if(mClosing || (mClientIOEvent->getEvent() & IOEvent::EVENT_WRITE)){
         return;
     }
 
@@ -63,7 +64,7 @@ void TcpConnection::enableWriteHandling(){
 
 void TcpConnection::disableReadHandling(){
 
-    if(!(mClientIOEvent->getEvent() & IOEvent::EVENT_READ)){
+    if(mClosing || !(mClientIOEvent->getEvent() & IOEvent::EVENT_READ)){
         return;
     }
 
@@ -83,7 +84,21 @@ void TcpConnection::disableWriteHandling(){
 }
 void TcpConnection::handleRead(){
 
-    int ret=mInputBuffer.read(mClientFd);
+    if(mClosing){
+        return;
+    }
+
+
+
+    int ret=0;
+
+    try{
+        ret=mInputBuffer.read(mClientFd);
+    }catch(const std::exception){
+        handleDisConnect();
+        return;
+    }
+    
 
     if(ret>0){
         handleReadBytes();
@@ -100,24 +115,35 @@ void TcpConnection::handleRead(){
 
 void TcpConnection::handleWrite(){
 
-    while(mOutBuffer.readableBytes() > 0){
+    if(mClosing){
+        return;
+    }
 
-        int n=::send(mClientFd,mOutBuffer.peek(),mOutBuffer.readableBytes(),MSG_NOSIGNAL);
+    int remaining = MAX_WRITE_PER_ENENT;
+
+    while(mOutBuffer.readableBytes() > 0 && remaining > 0){
+
+        int size = std::min(mOutBuffer.readableBytes(),remaining);
+
+        ssize_t n=::send(mClientFd,mOutBuffer.peek(),mOutBuffer.readableBytes(),MSG_NOSIGNAL);
         if(n > 0){
             mOutBuffer.retrieve(n);
+            remaining -=static_cast<int>(n);
+            continue;
         }else if(n <0 && errno==EINTR){
             continue;
         }else if(n <0 && (errno == EAGAIN || errno ==EWOULDBLOCK)){
             return;
-        }else{
-            handleError();
-            return;
         }
 
+        handleDisConnect();
+        return;
 
     }
 
-    disableWriteHandling();
+    if(mOutBuffer.readableBytes() == 0){
+        disableWriteHandling();
+    }
 
 }
 void TcpConnection::handleError(){
@@ -143,6 +169,13 @@ void TcpConnection::setDisConnectCallback(DisConnectCallback cb, void* arg)
 }
 void TcpConnection::handleDisConnect()
 {
+
+    if(mClosing){
+        return;
+    }
+
+    mClosing=true;
+
     if (mDisConnectCallback) {
         mDisConnectCallback(mArg, mClientFd);
     }
