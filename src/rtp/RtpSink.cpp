@@ -1,6 +1,8 @@
 #include"RtpSink.h"
-
+#include <memory>
+#include "io_event.h"
 #include<errno.h>
+#include<unistd.h>
 #include<stdexcept>
 #include<random>
 #include<iostream>
@@ -21,11 +23,31 @@ RtpSink::RtpSink(UsageEnvironment* env,MediaSource* source,uint8_t payloadType)
     mSsrc=static_cast<uint32_t>(rd());
 
     mTimerEvent.setTimeoutCallback(cbTimeout);
+
+    mNotifyIoEvent = std::make_unique<IOEvent>(mSource->getNotifyFd(),this);
+    mNotifyIoEvent->setReadCallback(cbFrameReady);
+
+    if(!mEnv->scheduler()->addIoEvent(mNotifyIoEvent.get())){
+        throw std::runtime_error("register media eventfd failed");
+    }
+
 }
 RtpSink::~RtpSink(){
     stop();
 
+    // 等待工作线程停止访问媒体源
     mSource->stopPrefetch();
+
+    // 注销 eventfd 事件
+    if (mNotifyIoEvent) {
+
+        if (!mEnv->scheduler()->removeIOEvent(
+                mNotifyIoEvent.get())) {
+            std::terminate();
+        }
+
+        mNotifyIoEvent.reset();
+    }
 
 }
 
@@ -48,6 +70,8 @@ bool RtpSink::start(Timer::TimeInterval intervalMs){
     }
 
     mPrecise=false;
+    mWaitingFrame=false;
+    mIntervalMs = intervalMs;
 
     // 建立 RTP 时钟基准
     mRtcpBaseTime=Timer::getCurTime();
@@ -55,7 +79,9 @@ bool RtpSink::start(Timer::TimeInterval intervalMs){
 
     mTimerId=mEnv->scheduler()->addTimedEventRunEvery(&mTimerEvent,intervalMs);
 
-    return mTimerId!=0;
+    mRunning = mTimerId != 0;
+
+    return mRunning;
 
 }
 
@@ -73,6 +99,7 @@ bool RtpSink::startPrecise(uint32_t samplesPerFrame,uint32_t clockRate){
     }
 
     mPrecise=true;
+    mWaitingFrame=false;
 
     mSamplesPerFrame=samplesPerFrame;
     mClockRate=clockRate;
@@ -85,12 +112,9 @@ bool RtpSink::startPrecise(uint32_t samplesPerFrame,uint32_t clockRate){
     mRtcpBaseTimestamp=mTimestamp;
 
 
-    if(!sheduleNextFrame()){
-        mPrecise=false;
-        return false;
-    }
+    mRunning = sheduleNextFrame();
     
-    return true;
+    return mRunning;
 }
 
 bool RtpSink::sheduleNextFrame(){
@@ -131,55 +155,118 @@ void RtpSink::stop(){
 
     mPrecise=false;
     mWaitingFrame=false;
+    mRunning = false;
 
-    if(mTimerId!=0){
+    cancelFrameTimer();
+
+}
+
+void RtpSink::cancelFrameTimer(){
+
+    if(mTimerId != 0){
         mEnv->scheduler()->removeTimedVent(mTimerId);
+        
         mTimerId=0;
     }
 
 }
 
-void RtpSink::cbTimeout(void* arg)
-{
-    auto* sink = static_cast<RtpSink*>(arg);
+void RtpSink::scheduleFollowingFrame(){
 
-    try {
-        bool consumed=sink->handleTimeout();
-        if (!sink->mPrecise ||sink->mFinished ||!sink->isRunning()) {
+    if(mPrecise){
+        ++mFrameIndex;
+
+        if(sheduleNextFrame()){
+            throw std::runtime_error("schedule AAC frame failed");
+        }
+
+    }else{
+        mTimerId = mEnv->scheduler()->addTimedEventRunAfter(&mTimerEvent,mIntervalMs);
+        if (mTimerId == 0) {
+            throw std::runtime_error("schedule video frame failed");
+        }
+    }
+
+}
+
+void RtpSink::processFrame(){
+
+    if(!mRunning)
+        return ;
+
+    try{
+        bool consumed =handleTimeout();
+        
+        if(!mRunning){
             return;
         }
 
         if(!consumed){
 
-            sink->mTimerId = sink->mEnv->scheduler()->addTimedEventRunAfter(&sink->mTimerEvent,5);
-
-            if(sink->mTimerId == 0){
-                throw std::runtime_error("schedule retry failed");
-            }
             return;
-
         }
 
-        // 成功消费媒体帧后才推进帧序号
-        ++sink->mFrameIndex;
-        if (!sink->sheduleNextFrame()) {
-            throw std::runtime_error(
-                "schedule next frame failed"
-            );
-        }
+        scheduleFollowingFrame();
+    }catch(const std::exception& e){
+        std::cerr<< "RTP sink: "<< e.what()<< '\n';
 
-    }
-    catch (const std::exception& e) {
-        std::cerr << "RTP sink: " << e.what() << '\n';
-        sink->mFinished=true;
-        sink->stop();
-    }
-    catch (...) {
+        mFinished = true;
+        stop();
+    }catch (...) {
+
         std::cerr << "RTP sink: unknown error\n";
-        sink->mFinished=true;
-        sink->stop();
+
+        mFinished = true;
+        stop();
     }
+
 }
+
+
+void RtpSink::cbTimeout(void* arg)
+{
+    auto* sink = static_cast<RtpSink*>(arg);
+
+    sink->mTimerId=0;
+    sink->processFrame();
+}
+
+void RtpSink::cbFrameReady(void* arg){
+    auto* sink=static_cast<RtpSink*>(arg);
+    sink->handleFrameReady();
+}
+
+void RtpSink::handleFrameReady(){
+
+    uint64_t value = 0;
+
+    ssize_t n;
+
+    do{
+        n = ::read(mSource->getNotifyFd(),&value,sizeof(value));
+
+    }while(n<0 && errno == EINTR);
+
+    if (n < 0 &&
+        errno == EAGAIN) {
+        return;
+    }
+
+    if (n != sizeof(value)) {
+        std::cerr << "eventfd read failed\n";
+        mFinished = true;
+        stop();
+        return;
+    }
+
+    if(!mRunning || !mWaitingFrame){
+        return;
+    }
+
+    processFrame();
+
+}
+
 
 bool RtpSink::handleTimeout(){
 
@@ -191,11 +278,11 @@ bool RtpSink::handleTimeout(){
     {
     case MediaSource::FrameState::Waiting:
         mWaitingFrame=true;
-        stop();
         return false;
 
     case MediaSource::FrameState::End:
         mFinished=true;
+        stop();
         return false;
 
     case MediaSource::FrameState::Error:{

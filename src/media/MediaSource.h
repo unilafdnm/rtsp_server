@@ -27,7 +27,7 @@ public:
     };
 
 
-    virtual ~MediaSource()=default;
+    virtual ~MediaSource();
     virtual void readFrame()=0;
 
     AVFrame* getFrame();
@@ -43,6 +43,10 @@ public:
     void stopPrefetch();
 
     std::exception_ptr getReadError();
+
+    int getNotifyFd()const noexcept{
+        return mNotifyFd;
+    }
 
 
 protected:
@@ -70,6 +74,9 @@ protected:
 
 private:
     void scheduleReadLocked();
+    
+    void notifyReaderLocked() noexcept;
+
     std::condition_variable mReadCv;
 
     bool mPrefetchEnabled = false;
@@ -78,6 +85,9 @@ private:
     bool mEof=false;
 
     std::exception_ptr mReadError;
+
+    int mNotifyFd=-1;
+
 
 
 };

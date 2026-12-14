@@ -24,7 +24,7 @@ public:
     void stop();
 
     bool isRunning()const{
-        return mTimerId != 0;
+        return mRunning;
     }
 
     uint16_t getNextSeq()const{
@@ -46,6 +46,16 @@ public:
 
     virtual uint32_t getClockRate()const=0;
 
+
+    static void cbFrameReady(void* arg);
+
+    void handleFrameReady();
+
+    void processFrame();
+
+    void cancelFrameTimer();
+
+    void scheduleFollowingFrame();
 
 
 protected:
@@ -93,5 +103,9 @@ private:
 
     SendPacketCallback mSendCallback=nullptr;
     void* mSendArg=nullptr;
+
+    bool mRunning = false;
+    Timer::TimeInterval mIntervalMs = 0;
+    std::unique_ptr<IOEvent> mNotifyIoEvent;
 
 };

@@ -1,10 +1,25 @@
 #include"MediaSource.h"
 #include <condition_variable>
 #include <exception>
+#include <sys/eventfd.h>
+#include <unistd.h>
+#include <cerrno>
+#include <system_error>
+#include <cstdio>
+#include <exception>
 
 MediaSource::MediaSource(UsageEnvironment* env,int fps)
         :mEnv(env),mFps(fps)
 {
+
+    mNotifyFd=::eventfd(0,EFD_NONBLOCK | EFD_CLOEXEC);
+
+    if(mNotifyFd < 0){
+
+        throw std::system_error(errno,std::generic_category(),"eventfd");
+
+    }
+
     for(auto& frame:mFrames){
         frame.mBuffer.resize(FRAME_SIZE);
 
@@ -13,6 +28,14 @@ MediaSource::MediaSource(UsageEnvironment* env,int fps)
 
     mTask.setTaskCallback(cbReadFrame,this);
 
+}
+
+
+MediaSource::~MediaSource()
+{
+    if (mNotifyFd >= 0) {
+        ::close(mNotifyFd);
+    }
 }
 
 bool MediaSource::startPrefetch(){
@@ -41,6 +64,9 @@ void MediaSource::scheduleReadLocked(){
     }catch(...){
         mReadError = std::current_exception();
         mReadPending=false;
+
+        notifyReaderLocked();
+
     }
 
 }
@@ -80,6 +106,8 @@ void MediaSource::cbReadFrame(void* arg){
 
     //还有空闲帧时，继续提交读取任务
     source->scheduleReadLocked();
+
+    source->notifyReaderLocked();
 
     source->mReadCv.notify_all();
 
@@ -126,6 +154,28 @@ MediaSource::FrameState MediaSource::tryGetFrame(AVFrame*& frame){
     }
 
     return FrameState::Waiting;
+
+}
+
+
+void MediaSource::notifyReaderLocked() noexcept{
+    uint64_t value=1;
+
+    ssize_t n;
+
+    do{
+        n=::write(mNotifyFd,&value,sizeof(value));
+    }while(n <0 && errno == EINTR);
+
+    if(n == sizeof(value)){
+        return ;
+    }
+    if(n < 0 && errno == EAGAIN){
+        return ;
+    }
+
+    std::fprintf(stderr, "eventfd write failed\n");
+    std::terminate();
 
 }
 
