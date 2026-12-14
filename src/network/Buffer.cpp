@@ -6,6 +6,7 @@
 #include <limits>
 #include <stdexcept>
 #include <new>
+#include<cerrno>
 
 const int Buffer::initialiSize = 1024;
 const char* Buffer::KCRLF = "\r\n";
@@ -15,6 +16,11 @@ Buffer::Buffer()
     :mBufferSize(initialiSize),mReadIndex(0),mWriteIndexl(0)
 {
     mBuffer=static_cast<char*>(malloc(mBufferSize));
+
+    if(!mBuffer){
+        throw std::bad_alloc();
+    }
+
 }
 Buffer::~Buffer(){
 
@@ -156,27 +162,26 @@ const char* Buffer::begin()const{
 }
 
 
-int Buffer::read(int fd){
+int Buffer::read(int fd,int maxBytes){
+
+    if(maxBytes <= 0){
+        errno = ENOBUFS;
+        return -1;
+    }
 
     char extrabuf[65536];
 
-    int freeSpace=writeableBytes();
+    int capacity = std::min(maxBytes,static_cast<int>(sizeof(extrabuf)));
 
-    ssize_t n=::recv(fd,extrabuf,sizeof(extrabuf),0);
+
+    ssize_t n=::recv(fd,extrabuf,capacity,0);
 
     if(n <=0){
         return static_cast<int>(n);
     }
 
-    if(n <= freeSpace){
-        std::copy(extrabuf,extrabuf+n,beginWrite());
-        mWriteIndexl+=n;
-    }
-    else{
-        std::copy(extrabuf,extrabuf+freeSpace,beginWrite());
-        mWriteIndexl+=freeSpace;
-        append(extrabuf+freeSpace,static_cast<int>(n)-freeSpace);
-    }
+    append(extrabuf,static_cast<int>(n));
+
     return static_cast<int>(n);
 
 

@@ -40,7 +40,7 @@ public:
     void append(const char* data,int len);
     void append(const void* data,int len);
 
-    int read(int fd);
+    int read(int fd,int maxBytes);
     int write(int fd);
 
 private:

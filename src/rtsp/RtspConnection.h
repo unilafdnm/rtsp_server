@@ -60,6 +60,8 @@ public:
 
     virtual ~RtspConnection();
 
+    void checkTimeout(Timer::TimeStamp now);
+
 protected:
     void handleReadBytes()override;
 
@@ -109,6 +111,16 @@ private:
 
 
 private:
+
+    static constexpr int MAX_RTSP_HEADER =16 *1024;
+    static constexpr Timer::TimeInterval INCOMPLETE_TIMEOUT = 10000;
+    static constexpr Timer::TimeInterval IDLE_TIMEOUT = 60000;
+    static constexpr Timer::TimeInterval PLAY_TIMEOUT = 120000;
+    Timer::TimeStamp mIncompleteSince = 0;
+    void markIncomplete();
+
+    bool hasPlayingTrack()const noexcept;
+
 
     RtspServer* mRtspServer;
     std::string mPeerIp;

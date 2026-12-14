@@ -97,11 +97,19 @@ RtspConnection::~RtspConnection(){
 
 void RtspConnection::handleReadBytes(){
 
-    while(mInputBuffer.readableBytes() > 0){
+
+    while(!isClosing() &&mInputBuffer.readableBytes() > 0){
 
         if(mInputBuffer.peek()[0] == '$'){
-            if(!handleRtpOverTcp())
+            if(!handleRtpOverTcp()){
+                if(!isClosing()){
+                    markIncomplete();
+                }
                 return;
+            }
+
+            mIncompleteSince = 0;
+
             continue;
         }
 
@@ -111,13 +119,30 @@ void RtspConnection::handleReadBytes(){
                 ,delimiter,delimiter+4);
 
         if(end == mInputBuffer.beginWrite()){
+            if(mInputBuffer.readableBytes() >= MAX_RTSP_HEADER){
+                handleDisConnect();
+                return ;
+            }
+            markIncomplete();
             return ;
+        }
+
+        int headerSize = static_cast<int>(end - mInputBuffer.peek()-4);
+        if(headerSize > MAX_RTSP_HEADER){
+            handleDisConnect();
+            return;
         }
 
         if(!parseRequest()){
             handleDisConnect();
             return ;
         }
+
+        mIncompleteSince = 0;
+
+        touchActivity();
+
+        bool success = false;
 
         switch (mMethod)
         {
@@ -158,6 +183,10 @@ void RtspConnection::handleReadBytes(){
             return;
         }
 
+    }
+
+    if(mInputBuffer.readableBytes() == 0){
+        mIncompleteSince = 0;
     }
 
 
@@ -979,7 +1008,7 @@ int RtspConnection::sendMessage(const void* buf, int size)
 
     int pending = mOutBuffer.readableBytes();
 
-    if(pending > MAX_PENDING_OUTPUT || size > MAX_WRITE_PER_ENENT - pending){
+    if(pending > MAX_PENDING_OUTPUT || size > MAX_PENDING_OUTPUT - pending){
         std::fprintf(stderr,"[Backpressure] fd=%d ""pending=%d incoming=%d\n",mClientFd,pending,size);
 
         handleDisConnect();
@@ -1058,6 +1087,8 @@ void RtspConnection::handleRtcpPacket(MediaSession::TrackId trackId,const uint8_
         if(report.sourceSsrc != sink->getSsrc()){
             continue;
         }
+
+        touchActivity();
 
         double lossRate=report.fractionLast*100.0/256.0;
 
@@ -1247,6 +1278,48 @@ void RtspConnection::handleRtcpTimeout(){
 
     }
 
+
+
+}
+
+void RtspConnection::markIncomplete(){
+
+    if(mIncompleteSince == 0){
+        mIncompleteSince = Timer::getCurTime();
+    }
+
+}
+
+bool RtspConnection::hasPlayingTrack()const noexcept{
+
+    for(const auto& track:mTracks){
+        if(track.mPlaying){
+            return true;
+        }
+    }
+
+    return false;
+
+}
+
+void RtspConnection::checkTimeout(Timer::TimeStamp now){
+
+    if(isClosing()){
+        return;
+    }
+
+    if(mIncompleteSince!=0 && now - mIncompleteSince >= INCOMPLETE_TIMEOUT){
+        std::fprintf(stderr,"[Timeout] fd=%d incomplete message\n",mClientFd);
+        handleDisConnect();
+        return;
+    }
+
+    auto timeout = hasPlayingTrack() ? PLAY_TIMEOUT : IDLE_TIMEOUT;
+
+    if(now - getLastActivity() >= timeout){
+        std::fprintf(stderr,"[Timeout] fd=%d inactive connection\n",mClientFd);
+        handleDisConnect();
+    }
 
 
 }

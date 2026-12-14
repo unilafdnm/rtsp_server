@@ -9,6 +9,8 @@ TcpConnection::TcpConnection(UsageEnvironment* env,int clientFd)
     ,mDisConnectCallback(nullptr),mArg(nullptr)
 {
 
+    mLastActivity = Timer::getCurTime();
+
     mClientIOEvent=new IOEvent(clientFd,this);
     mClientIOEvent->setReadCallback(readCallback);
     mClientIOEvent->setWriteCallback(writeCallback);
@@ -58,7 +60,11 @@ void TcpConnection::enableWriteHandling(){
     }
 
     mClientIOEvent->enableWriteHandling();
-    mEnv->scheduler()->updateIoEvent(mClientIOEvent);
+
+    if(!mEnv->scheduler()->updateIoEvent(mClientIOEvent)){
+        handleDisConnect();
+    }
+    
 
 }
 
@@ -69,7 +75,10 @@ void TcpConnection::disableReadHandling(){
     }
 
     mClientIOEvent->disableReadHandling();
-    mEnv->scheduler()->updateIoEvent(mClientIOEvent);
+
+    if(!mEnv->scheduler()->updateIoEvent(mClientIOEvent)){
+        handleDisConnect();
+    }
 
 }
 void TcpConnection::disableWriteHandling(){
@@ -88,27 +97,32 @@ void TcpConnection::handleRead(){
         return;
     }
 
+    int remaining = MAX_PENDING_INPUT - mInputBuffer.readableBytes();
 
-
-    int ret=0;
+    if(remaining <= 0){
+        handleDisConnect();
+        return;
+    }
 
     try{
-        ret=mInputBuffer.read(mClientFd);
-    }catch(const std::exception){
+       int ret=mInputBuffer.read(mClientFd,remaining);
+        if(ret>0){
+            handleReadBytes();
+            if(!mClosing && mInputBuffer.readableBytes() >= MAX_PENDING_INPUT){
+                handleDisConnect();
+            }
+            return;
+        }else if(ret == 0){
+            handleDisConnect();
+            return; 
+        }else if(errno == EAGAIN || errno == EWOULDBLOCK ||errno == EINTR){
+            return;
+        }
+    }catch(const std::exception&){
         handleDisConnect();
         return;
     }
     
-
-    if(ret>0){
-        handleReadBytes();
-        return;
-    }else if(ret == 0){
-        handleDisConnect();
-        return; 
-    }else if(errno == EAGAIN || errno == EWOULDBLOCK ||errno == EINTR){
-            return;
-    }
     handleDisConnect();
 }
 
@@ -125,7 +139,7 @@ void TcpConnection::handleWrite(){
 
         int size = std::min(mOutBuffer.readableBytes(),remaining);
 
-        ssize_t n=::send(mClientFd,mOutBuffer.peek(),mOutBuffer.readableBytes(),MSG_NOSIGNAL);
+        ssize_t n=::send(mClientFd,mOutBuffer.peek(),size,MSG_NOSIGNAL);
         if(n > 0){
             mOutBuffer.retrieve(n);
             remaining -=static_cast<int>(n);
@@ -193,4 +207,8 @@ void TcpConnection::errorCallback(void* arg){
     auto* conn=static_cast<TcpConnection*>(arg);
     conn->handleError();
 
+}
+
+void TcpConnection::touchActivity() noexcept{
+    mLastActivity = Timer::getCurTime();
 }

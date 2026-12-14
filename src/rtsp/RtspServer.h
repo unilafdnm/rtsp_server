@@ -30,6 +30,15 @@ public:
     }
 
 private:
+
+    static void cbCheckTimeout(void* arg);
+
+    void handleCheckTimeout();
+
+    TimerEvent mCheckTimerEvent;
+
+    Timer::TimerId mCheckTimerId = 0;
+
     static void readCallback(void* arg);
     void handleRead();
 
@@ -41,6 +50,7 @@ private:
 
 
 private:
+    static constexpr size_t MAX_CONNECTIONS = 64;
     UsageEnvironment* mEnv;
     int mFd;
     Ipv4Address mAddr;

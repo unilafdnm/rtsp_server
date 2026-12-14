@@ -1,7 +1,10 @@
 #include"RtspServer.h"
 #include"SocketsOps.h"
 #include"RtspConnection.h"
-
+#include "TimerEvent.h"
+#include "Timer.h"
+#include <cstdio>
+#include <cstddef>
 #include<stdexcept>
 RtspServer* RtspServer::createNew(UsageEnvironment* env,MediaSessionManager* sessMgr,Ipv4Address& addr){
 
@@ -18,6 +21,9 @@ RtspServer::RtspServer(UsageEnvironment* env,MediaSessionManager* sessMgr,Ipv4Ad
         return;
     }
 
+    mCheckTimerEvent.setArg(this);
+    mCheckTimerEvent.setTimeoutCallback(cbCheckTimeout);
+
     mAcceptIOEvent=new IOEvent(mFd,this);
     mAcceptIOEvent->setReadCallback(readCallback);
     mAcceptIOEvent->enableReadHandling();
@@ -29,6 +35,17 @@ RtspServer::RtspServer(UsageEnvironment* env,MediaSessionManager* sessMgr,Ipv4Ad
 }
 
 RtspServer::~RtspServer(){
+
+    if (mCheckTimerId != 0) {
+
+        if (!mEnv->scheduler()->removeTimedVent(
+                mCheckTimerId)) {
+            std::terminate();
+        }
+
+        mCheckTimerId = 0;
+    }
+
 
     if(mListen){
         mEnv->scheduler()->removeIOEvent(mAcceptIOEvent);
@@ -56,6 +73,39 @@ void RtspServer::start(){
     }
 
     mListen = true;
+
+    try{
+        mCheckTimerId = mEnv->scheduler()->addTimedEventRunEvery(&mCheckTimerEvent,1000);
+        if(mCheckTimerId == 0){
+
+            throw std::runtime_error("register timeout timer failed");
+
+        }
+    }catch(...){
+        if(!mEnv->scheduler()->removeIOEvent(mAcceptIOEvent)){
+            std::terminate();
+        }
+        mListen = false;
+        throw;
+    }
+
+
+}
+
+void RtspServer::cbCheckTimeout(void* arg){
+    auto* server = static_cast<RtspServer*>(arg);
+    server->handleCheckTimeout();
+}
+
+void RtspServer::handleCheckTimeout(){
+
+    auto now=Timer::getCurTime();
+
+    for(const auto& item : mConnMap){
+        RtspConnection* conn = item.second;
+        conn->checkTimeout(now);
+    }
+
 }
 
 
@@ -71,6 +121,15 @@ void RtspServer::handleRead(){
     if(clientFd<0){
         return;
     }
+
+    if(mConnMap.size() >= MAX_CONNECTIONS){
+        std::fprintf(stderr,"[Server] connection limit reached\n");
+
+        sockets::close(clientFd);
+
+        return;
+    }
+
     RtspConnection* conn=RtspConnection::createNew(this,clientFd);
 
     conn->setDisConnectCallback(RtspServer::cbDisConnect,this);
