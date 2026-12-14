@@ -3,7 +3,7 @@
 #include<mutex>
 #include<map>
 #include<vector>
-
+#include"TimerEvent.h"
 #include"UsageEnvironment.h"
 #include"TriggerEvent.h"
 #include"io_event.h"
@@ -28,6 +28,8 @@ public:
     UsageEnvironment* env()const{
         return mEnv;
     }
+
+    void stop();
 
 private:
 

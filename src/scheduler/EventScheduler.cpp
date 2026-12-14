@@ -1,6 +1,7 @@
 #include"EventScheduler.h"
 #include"TimerManager.h"
 #include"EpollPoller.h"
+#include<algorithm>
 EventScheduler::EventScheduler(){
 
     mPoller=new EpollPoller();
@@ -63,9 +64,12 @@ void EventScheduler::handleTriggerEvent(){
 void EventScheduler::loop(){
 
     while(!mQuit){
-        
         handleTriggerEvent();
+        if(mQuit){
+            break;
+        }
         mPoller->handleEvent(-1);
+    
     }
 
 }
@@ -101,5 +105,15 @@ Timer::TimerId EventScheduler::addTimedEventRunEvery(TimerEvent* event,Timer::Ti
 bool EventScheduler::removeTimedVent(Timer::TimerId timerId){
 
     return mTimerManager->removeTimer(timerId);
+
+}
+
+void EventScheduler::quit() noexcept{
+    mQuit=true;
+}
+
+void EventScheduler::removeTriggerEvent(TriggerEvent* event){
+
+    mTriggerEvents.erase(std::remove(mTriggerEvents.begin(),mTriggerEvents.end(),event),mTriggerEvents.end());
 
 }

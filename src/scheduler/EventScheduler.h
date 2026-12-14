@@ -34,6 +34,11 @@ public:
     bool removeTimedVent(Timer::TimerId timerId);
 
 
+    void quit() noexcept;
+
+    void removeTriggerEvent(TriggerEvent* event);
+
+
 private:
     bool mQuit{false};
     Poller* mPoller{nullptr};

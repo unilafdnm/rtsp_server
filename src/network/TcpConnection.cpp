@@ -4,33 +4,48 @@
 #include <exception>
 #include <cerrno>
 #include <stdexcept>
+#include<memory>
 TcpConnection::TcpConnection(UsageEnvironment* env,int clientFd)
+
     :mEnv(env),mClientFd(clientFd),mClientIOEvent(nullptr)
     ,mDisConnectCallback(nullptr),mArg(nullptr)
 {
 
-    mLastActivity = Timer::getCurTime();
+    try{
+        mLastActivity = Timer::getCurTime();
 
-    mClientIOEvent=new IOEvent(clientFd,this);
-    mClientIOEvent->setReadCallback(readCallback);
-    mClientIOEvent->setWriteCallback(writeCallback);
-    mClientIOEvent->setErrorCallback(errorCallback);
+        mClientIOEvent=new IOEvent(clientFd,this);
+        mClientIOEvent->setReadCallback(readCallback);
+        mClientIOEvent->setWriteCallback(writeCallback);
+        mClientIOEvent->setErrorCallback(errorCallback);
 
 
-    mClientIOEvent->enableReadHandling();
+        mClientIOEvent->enableReadHandling();
 
-    if(!mEnv->scheduler()->addIoEvent(mClientIOEvent)){
-        delete mClientIOEvent;
-        sockets::close(mClientFd);
-        throw std::runtime_error("addIoEvent failed");
+        if(!mEnv->scheduler()->addIoEvent(mClientIOEvent)){
+            delete mClientIOEvent;
+            sockets::close(mClientFd);
+            throw std::runtime_error("addIoEvent failed");
+        }
+
+    }catch(...){
+        sockets::close(clientFd);
+        throw;
     }
 
 }
+
+
 TcpConnection::~TcpConnection(){
 
-    mEnv->scheduler()->removeIOEvent(mClientIOEvent);
+    if (mClientIOEvent) {
 
-    delete mClientIOEvent;
+        if (!mEnv->scheduler()->removeIOEvent(mClientIOEvent)) {
+            std::terminate();
+        }
+
+        delete mClientIOEvent;
+    }
 
     sockets::close(mClientFd);
 
@@ -88,7 +103,9 @@ void TcpConnection::disableWriteHandling(){
     }
 
     mClientIOEvent->disableWriteHandling();
-    mEnv->scheduler()->updateIoEvent(mClientIOEvent);
+    if (!mEnv->scheduler()->updateIoEvent(mClientIOEvent)) {
+        handleDisConnect();
+    }
 
 }
 void TcpConnection::handleRead(){

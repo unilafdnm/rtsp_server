@@ -36,26 +36,13 @@ RtspServer::RtspServer(UsageEnvironment* env,MediaSessionManager* sessMgr,Ipv4Ad
 
 RtspServer::~RtspServer(){
 
-    if (mCheckTimerId != 0) {
-
-        if (!mEnv->scheduler()->removeTimedVent(
-                mCheckTimerId)) {
-            std::terminate();
-        }
-
-        mCheckTimerId = 0;
-    }
-
-
-    if(mListen){
-        mEnv->scheduler()->removeIOEvent(mAcceptIOEvent);
-    }
-
+    stop();
 
     delete mAcceptIOEvent;
     delete mCloseTriggerEvent;
 
-    sockets::close(mFd);
+    mAcceptIOEvent = nullptr;
+    mCloseTriggerEvent = nullptr;
 
 }
 
@@ -88,6 +75,44 @@ void RtspServer::start(){
         mListen = false;
         throw;
     }
+
+
+}
+
+void RtspServer::stop(){
+
+    auto* scheduler = mEnv->scheduler();
+
+    if(mCheckTimerId != 0){
+        if(!scheduler->removeTimedVent(mCheckTimerId)){
+            mCheckTimerId = 0;
+        }
+    }
+
+    if(mListen){
+        if (!scheduler->removeIOEvent(mAcceptIOEvent)) {
+            std::terminate();
+        }
+
+        mListen = false;
+    }
+
+    if(mFd >= 0){
+        sockets::close(mFd);
+        mFd=-1;
+    }
+
+    if(mCloseTriggerEvent){
+        scheduler->removeTriggerEvent(mCloseTriggerEvent);
+    }
+
+    mDisConnList.clear();
+
+    for(auto& item : mConnMap){
+        delete item.second;
+    }
+
+    mConnMap.clear();
 
 
 }

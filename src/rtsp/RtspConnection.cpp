@@ -127,7 +127,7 @@ void RtspConnection::handleReadBytes(){
             return ;
         }
 
-        int headerSize = static_cast<int>(end - mInputBuffer.peek()-4);
+        int headerSize = static_cast<int>(end - mInputBuffer.peek()+4);
         if(headerSize > MAX_RTSP_HEADER){
             handleDisConnect();
             return;

@@ -16,7 +16,7 @@ public:
 
     void setDisConnectCallback(DisConnectCallback cb,void* arg);
 
-    void checkTimeout(Timer::TimeStamp now);
+
 
 protected:
 
@@ -56,13 +56,6 @@ private:
 
     Timer::TimeStamp mLastActivity = 0;
 
-    static constexpr int MAX_RTSP_HEADER =16 *1024;
-    static constexpr Timer::TimeInterval IDLE_TIMEOUT = 60000;
-    static constexpr Timer::TimeInterval PLAY_TIMEOUT = 120000;
-    Timer::TimeStamp mIncompleteSince = 0;
-    void markIncomplete();
-
-    void hasPlayingTrack()const noexcept;
 
 protected:
     UsageEnvironment* mEnv;
