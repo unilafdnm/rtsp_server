@@ -153,6 +153,31 @@ void Buffer::append(const void* data,int len){
    append(static_cast<const char*>(data), len);
 }
 
+void Buffer::appendTwo(const void* first,int firstLen,const void* second,int secondLen){
+
+    if(firstLen <0 || secondLen < 0 || (firstLen > 0 && !first) || (secondLen > 0 && !second)
+    || firstLen > std::numeric_limits<int>::max() - secondLen){
+        throw std::invalid_argument("invalid buffer segment");    
+    }
+
+    const int total=firstLen + secondLen;
+
+    ensureWriteableBytes(total);
+
+    char* dst = beginWrite();
+
+    if(firstLen > 0){
+        std::memcpy(dst,first,firstLen);
+    }
+
+    if(secondLen > 0){
+        std::memcpy(dst + firstLen ,second,secondLen);
+    }
+
+    mWriteIndexl +=total;
+
+}
+
 
 char* Buffer::begin(){
     return mBuffer;

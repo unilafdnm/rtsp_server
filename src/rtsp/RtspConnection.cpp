@@ -615,7 +615,7 @@ bool RtspConnection::handleCmdSetup(){
 
         if(isTcp){
             // 6. 创建 TCP RtpInstance
-            instance=std::make_unique<RtpInstance>(static_cast<uint8_t>(rtpValue),cbSendRtpPacket,this);
+            instance=std::make_unique<RtpInstance>(static_cast<uint8_t>(rtpValue),cbSendRtpInterleaved,this);
             rtcpInstance=std::make_unique<RtcpInstance>(static_cast<uint8_t>(rtcpValue),cbSendRtpPacket,this);
         }else{
 
@@ -822,7 +822,7 @@ bool RtspConnection::handleCmdPlay(){
             bool started=false;
 
             if(trackId == MediaSession::TrackId0){
-                started=sink->start(40);
+                started=sink->startPrecise(3600,90000);
             }else{
                 started=sink->startPrecise(1024,audioSampleRate);
             }
@@ -995,6 +995,58 @@ bool RtspConnection::cbSendRtpPacket(void* arg,const uint8_t* data,size_t size){
 
 
 }
+bool RtspConnection::cbSendRtpInterleaved(void* arg,uint8_t channel,const uint8_t* data,size_t size){
+    //1.检查参数
+    if(!arg || !data || size < RtpPacket::HEADER_SIZE || size > 0xffff){
+        return false;
+    }
+
+    auto* conn = static_cast<RtspConnection*>(arg);
+
+    if(conn->isClosing()){
+        return false;
+    }
+
+    constexpr int headerSize = 4;
+
+    const int incoming = headerSize + static_cast<int>(size);
+
+    const int pending = conn->mOutBuffer.readableBytes();
+
+    //检查发送队列上限
+    if(pending > MAX_PENDING_OUTPUT || incoming > MAX_PENDING_OUTPUT - pending){
+        std::fprintf(stderr,"[Backpressure] fd=%d pending=%d incoming=%d\n",conn->mClientFd,pending,incoming);
+
+        conn->handleDisConnect();
+
+        return false;
+
+    }
+
+    //构造TCP Interleaved Header
+    const uint8_t header[headerSize]={
+        0x24,
+        channel,
+        static_cast<uint8_t>(size>>8),
+        static_cast<uint8_t>(size)
+    };
+
+    //交错头和RTP数据直接写入Buffer
+    try{
+        conn->mOutBuffer.appendTwo(header,headerSize,data,static_cast<int>(size));
+    }
+    catch(const std::exception& ){
+        conn->handleDisConnect();
+        return false;
+    }
+
+    conn->enableWriteHandling();
+    return !conn->isClosing();
+
+
+}
+
+
 
 int RtspConnection::sendMessage(const void* buf, int size)
 {

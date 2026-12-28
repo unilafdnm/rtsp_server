@@ -1,0 +1,1 @@
+/usr/bin/c++ -O3 -DNDEBUG CMakeFiles/rtsp_server.dir/main.cpp.o -o rtsp_server  librtsp_core.a 

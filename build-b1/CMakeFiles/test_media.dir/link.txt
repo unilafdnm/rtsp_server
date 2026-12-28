@@ -1,0 +1,1 @@
+/usr/bin/c++ -O3 -DNDEBUG CMakeFiles/test_media.dir/tests/test_media.cpp.o -o test_media  librtsp_core.a 

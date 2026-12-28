@@ -10,7 +10,7 @@ class RtpInstance{
 
 public:
 
-    using TcpSendCallback=bool (*)(void*,const uint8_t*,size_t);
+    using TcpSendCallback=bool (*)(void*,uint8_t,const uint8_t*,size_t);
 
     //UDP模式
     RtpInstance(const std::string& peerIp,uint16_t peerPort,uint16_t loaclPort=0);

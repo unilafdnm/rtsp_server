@@ -40,8 +40,12 @@ public:
     void append(const char* data,int len);
     void append(const void* data,int len);
 
+    void appendTwo(const void* first,int firstLen,const void* second,int secondLen);
+
     int read(int fd,int maxBytes);
     int write(int fd);
+
+
 
 private:
     char* begin();

@@ -1,0 +1,587 @@
+#!/usr/bin/env python3
+"""RTSP Server A0 | Linux, Python >= 3.10, CMake, g++, FFmpeg with libx264.
+Run from the RTSP Server repo root. Never writes to the repo source or build tree.
+python3 /path/to/rtsp_a0.py --self-test
+python3 /path/to/rtsp_a0.py
+python3 /path/to/rtsp_a0.py --ladder
+All clients are fixed to IPv4 loopback. See --help for test scope.
+"""
+import argparse
+import asyncio as aio
+import csv
+import hashlib
+import json
+import math
+import multiprocessing as mp
+import os
+import platform
+import re
+import shutil
+import socket
+import struct
+import subprocess as sp
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HOST, PORT = "127.0.0.1", 8554
+URL = f"rtsp://{HOST}:{PORT}/test"
+clock = time.monotonic
+RTP = struct.Struct("!BBHII")
+AUDIO_RATE = 44100 / 1024
+VERSION = "A0.1"
+
+
+def check(ok, msg):
+    if not ok:
+        raise ValueError(msg)
+
+
+def write_json(path, obj):
+    path.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def pctl(values, p):
+    if not values:
+        return None
+    return round(sorted(values)[max(0, math.ceil(len(values) * p) - 1)], 3)
+
+
+class Track:
+    """Fixed format of this project: PT 96 H264 25 fps, PT 97 AAC 44100."""
+    def __init__(self, pt, duration):
+        self.pt, self.duration = pt, duration
+        self.seq = self.ts = self.ssrc = self.last = None
+        self.marker = False
+        self.bins = [0] * duration
+        self.total = self.gaps = self.bad_ts = self.nbytes = 0
+        self.max_gap = 0.0
+        self.rtcp = 0
+
+    def feed(self, data, elapsed):
+        check(len(data) > 12, "short RTP")
+        flags, b, seq, ts, ssrc = RTP.unpack_from(data)
+        check(flags == 128 and b & 127 == self.pt, "unexpected RTP header or PT")
+        mark = bool(b & 128)
+        if self.pt == 97:
+            check(mark and len(data) > 16 and data[12:14] == b"\0\x10" and
+                  (int.from_bytes(data[14:16], "big") >> 3) == len(data)-16,
+                  "bad AAC AU header")
+        if self.seq is not None:
+            check(self.ssrc == ssrc, "SSRC changed")
+            if (seq - self.seq) & 65535 != 1:
+                self.gaps += 1
+            step = 1024 if self.pt == 97 else (3600 if self.marker else 0)
+            if (ts - self.ts) & 0xffffffff != step:
+                self.bad_ts += 1
+        self.seq, self.ts, self.ssrc, self.marker = seq, ts, ssrc, mark
+        active = 0 <= elapsed < self.duration
+        if active:
+            self.nbytes += len(data)
+        if mark:
+            self.total += 1
+            if active:
+                self.bins[int(elapsed)] += 1
+                self.max_gap = max(self.max_gap, elapsed - (self.last or 0.0))
+                self.last = elapsed
+
+    def pause_ms(self):
+        return round(max(self.max_gap, self.duration - (self.last or 0.0)) * 1000, 2)
+
+
+class Peer(aio.Protocol):
+    """One independent control connection, two RTP tracks and two RTCP channels."""
+    def __init__(self, index, window, duration):
+        self.index, self.window, self.duration = index, window, duration
+        self.tracks = [Track(96, duration), Track(97, duration)]
+        self.buf = bytearray()
+        self.pending = None
+        self.transport = None
+        self.cseq = 0
+        self.session = ""
+        self.error = ""
+        self.done = self.ready = False
+        self.rtts = []
+        self.sent = 0
+        self.stage = "connect"
+
+    def connection_made(self, transport):
+        self.transport = transport
+
+    def fail(self, why):
+        if not self.done and not self.error:
+            self.error = f"{self.stage}: {why}"
+        if self.pending and not self.pending.done():
+            self.pending.set_exception(ConnectionError(str(why)))
+
+    def connection_lost(self, exc):
+        if not self.done:
+            self.fail(exc or "unexpected EOF")
+
+    def data_received(self, data):
+        if self.done or self.error:
+            return
+        try:
+            self.consume(data, clock() - self.window[0])
+        except Exception as exc:
+            self.fail(exc)
+            if self.transport:
+                self.transport.close()
+
+    def consume(self, data, elapsed):
+        b = self.buf
+        b.extend(data)
+        pos = 0
+        while len(b) - pos >= 4:
+            if b[pos] == 36:  # '$' + channel + network-order length
+                ch, n = struct.unpack_from("!BH", b, pos + 1)
+                end = pos + 4 + n
+                if len(b) < end:
+                    break
+                check(6 <= ch <= 9, f"channel {ch}")
+                track = self.tracks[(ch - 6)//2]
+                if ch & 1:
+                    check(n >= 4 and b[pos+4] >> 6 == 2, "bad RTCP framing")
+                    if 0 <= elapsed < self.duration:
+                        track.rtcp += 1
+                else:
+                    track.feed(b[pos+4:end], elapsed)
+            else:
+                sep = b.find(b"\r\n\r\n", pos)
+                if sep < 0:
+                    check(len(b)-pos < 65536, "RTSP header too large")
+                    break
+                lines = b[pos:sep].decode("ascii").split("\r\n")
+                headers = {}
+                for line in lines[1:]:
+                    key, value = line.split(":", 1)
+                    headers[key.lower()] = value.strip()
+                size = int(headers.get("content-length", "0"))
+                check(0 <= size <= 65536, "invalid Content-Length")
+                end = sep + 4 + size
+                if len(b) < end:
+                    break
+                check(lines[0].startswith("RTSP/1.0 200 "), lines[0])
+                check(int(headers["cseq"]) == self.cseq, "wrong CSeq")
+                check(self.pending is not None and not self.pending.done(), "unexpected reply")
+                self.pending.set_result((headers, bytes(b[sep+4:end]), clock()))
+            pos = end
+        if pos:
+            del b[:pos]
+
+    async def request(self, method, path="", extra=""):
+        self.stage = method + path
+        check(not self.error, self.error)
+        self.cseq += 1
+        session = f"Session: {self.session}\r\n" if self.session else ""
+        msg = f"{method} {URL}{path} RTSP/1.0\r\nCSeq: {self.cseq}\r\n{session}{extra}\r\n"
+        self.pending = aio.get_running_loop().create_future()
+        before = clock()
+        self.transport.write(msg.encode("ascii"))
+        h, body, after = await aio.wait_for(self.pending, 4)
+        return h, body, (after-before)*1000
+
+    async def run(self, count, barrier, origin):
+        try:
+            # Limit admission bursts to about 100 sessions a second across processes.
+            await aio.sleep(max(0, origin + self.index/100 - clock()))
+            loop = aio.get_running_loop()
+            await aio.wait_for(loop.create_connection(lambda: self, HOST, PORT), 4)
+            _, body, _ = await self.request("DESCRIBE", extra="Accept: application/sdp\r\n")
+            check(b"H264/90000" in body and b"MPEG4-GENERIC/44100" in body, "wrong SDP")
+            for t in (0, 1):
+                pair = ("6-7", "8-9")[t]
+                h, _, _ = await self.request("SETUP", f"/track{t}",
+                    f"Transport: RTP/AVP/TCP;unicast;interleaved={pair}\r\n")
+                sid = h["session"].split(";")[0]
+                check(sid and (not t or sid == self.session), "session mismatch")
+                check("interleaved="+pair in h["transport"], "channel mismatch")
+                self.session = sid
+            await self.request("PLAY")
+            self.stage = "first media"
+            limit = clock()+5
+            while min(t.total for t in self.tracks) < 2:
+                check(not self.error and clock()<limit, self.error or "missing dual RTP")
+                await aio.sleep(.02)
+            self.ready = True
+            with barrier.get_lock():
+                barrier.value += 1
+            while self.window[0] == float("inf"):
+                check(not self.error, self.error)
+                await aio.sleep(.05)
+            start = self.window[0]
+            finish = start + self.duration
+            due = start + 2 * self.index / count
+            self.stage = "streaming"
+            while due < finish:
+                await aio.sleep(max(0, due-clock()))
+                check(clock() < finish, "receiver missed OPTIONS deadline")
+                self.sent += 1
+                _, _, ms = await self.request("OPTIONS")
+                self.rtts.append(ms)
+                due += 2
+                self.stage = "streaming"
+            await aio.sleep(max(0, finish-clock()) + 1 + self.index/count)
+            await self.request("TEARDOWN")
+        except Exception as exc:
+            self.fail(str(exc) or type(exc).__name__)
+        finally:
+            self.done = True
+            if self.transport:
+                self.transport.close()
+
+    def result(self):
+        v, a = self.tracks
+        lowest = min(sum(v.bins[i:i+10]) for i in range(self.duration-9))/10
+        return dict(id=self.index, ready=self.ready, error=self.error, vfps=sum(v.bins)/self.duration,
+                    afps=sum(a.bins)/self.duration, min10=lowest, max_video_gap_ms=v.pause_ms(),
+                    seq_breaks=v.gaps+a.gaps, ts_breaks=v.bad_ts+a.bad_ts, rtp_bytes=v.nbytes+a.nbytes,
+                    v_rtcp=v.rtcp, a_rtcp=a.rtcp, options_sent=self.sent, options_ok=len(self.rtts),
+                    options_p99=pctl(self.rtts,.99), video_per_sec=v.bins, audio_per_sec=a.bins)
+
+
+async def clients(ids, n, args, barrier, start, origin, out):
+    window = [float("inf")]
+    peers = [Peer(i, window, args.seconds) for i in ids]
+
+    async def sync():
+        while start.value == 0:
+            await aio.sleep(.02)
+        window[0] = start.value
+
+    async def one(peer):
+        await peer.run(n, barrier, origin)
+        if not peer.ready:
+            with barrier.get_lock():
+                barrier.value += 1
+
+    await aio.gather(sync(), *(one(p) for p in peers))
+    write_json(out, dict(rows=[p.result() for p in peers], rtts=[r for p in peers for r in p.rtts],
+                         sessions=[p.session for p in peers if p.session]))
+
+
+def worker(*args):
+    aio.run(clients(*args))
+
+
+def media(root, tmp, seconds):
+    # Only reuse the project's existing ADTS test frames. No playback or re-encoding.
+    raw = (root/"media/audio_test.aac").read_bytes()
+    pos = frames = 0
+    while pos < len(raw):
+        h = raw[pos:pos+7]
+        check(len(h)==7 and h[0]==255 and h[1]&0xf7==0xf1 and h[2]>>2==20 and h[6]&3==0,
+              "need existing AAC-LC, 44100 Hz, ADTS, one block, no CRC")
+        length = ((h[3]&3)<<11) | (h[4]<<3) | (h[5]>>5)
+        check(7 < length <= 1403 and pos+length <= len(raw), "bad ADTS size")
+        pos += length
+        frames += 1
+    check(frames, "empty AAC file")
+    audio, video = tmp/"bench.aac", tmp/"bench.h264"
+    with audio.open("wb") as f:
+        for _ in range(math.ceil(seconds*AUDIO_RATE/frames)):
+            f.write(raw)
+    sp.run(["ffmpeg","-nostdin","-v","error","-f","lavfi","-i","testsrc2=size=640x360:rate=25",
+            "-t",str(seconds),"-c:v","libx264","-threads","2","-preset","veryfast","-pix_fmt","yuv420p",
+            "-g","25","-bf","0","-b:v","1945k","-minrate","1945k","-maxrate","1945k","-bufsize","3890k",
+            "-x264-params","aud=1:repeat-headers=1:nal-hrd=cbr:scenecut=0","-f","h264",str(video)],check=True)
+    with video.open("rb") as f:
+        sps = re.search(b"\x00\x00\x01\x67(...)", f.read(65536), re.S)
+        check(sps, "missing SPS")
+        f.seek(0)
+        digest = hashlib.sha256()
+        for block in iter(lambda:f.read(1048576), b""):
+            digest.update(block)
+    return [str(video),sps[1].hex().upper(),str(audio)], dict(
+        video_sha256=digest.hexdigest(), aac_input_sha256=hashlib.sha256(raw).hexdigest(),
+        sps=sps[1].hex().upper(), source_seconds=seconds, video_mbps=video.stat().st_size*8/seconds/1e6,
+        audio_mbps=len(raw)*8*AUDIO_RATE/frames/1e6)
+
+
+def build(root, tmp, ladder):
+    src, builddir = tmp/"source", tmp/"build"
+    src.mkdir()
+    shutil.copytree(root/"src", src/"src")
+    for name in ("main.cpp","CMakeLists.txt"):
+        shutil.copyfile(root/name, src/name)
+    header = src/"src/rtsp/RtspServer.h"
+    h = header.read_bytes()
+    check(h.count(b"MAX_CONNECTIONS = 64;")==1, "unexpected header, expected 64-client baseline")
+    if ladder:
+        # Only the throwaway copy, only when --ladder is explicitly requested.
+        header.write_bytes(h.replace(b"MAX_CONNECTIONS = 64;",b"MAX_CONNECTIONS = 1024;"))
+    sp.run(["cmake","-S",str(src),"-B",str(builddir),"-DBUILD_TESTING=OFF",
+            "-DCMAKE_BUILD_TYPE=Release","-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG"],check=True)
+    sp.run(["cmake","--build",str(builddir),"--target","rtsp_server","-j","2"],check=True)
+    return builddir/"rtsp_server"
+
+
+def cpu_ticks(stat):
+    fields = stat.read_text().rsplit(")",1)[1].split()
+    return int(fields[11])+int(fields[12])
+
+
+def sample(pid, processes):
+    base = Path("/proc")/str(pid)
+    rss = int((base/"statm").read_text().split()[1])*os.sysconf("SC_PAGE_SIZE")/1048576
+    return dict(t=clock(), cpu=cpu_ticks(base/"stat"), main=cpu_ticks(base/f"task/{pid}/stat"),
+                client=sum(cpu_ticks(Path(f"/proc/{p.pid}/stat")) for p in processes),
+                rss_mib=round(rss,3), fds=len(os.listdir(base/"fd")))
+
+
+def csv_write(path, rows):
+    with path.open("w",newline="",encoding="utf-8") as f:
+        w=csv.DictWriter(f,fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+
+
+def summary(rows, rtts, n, seconds, sessions, before, after):
+    checks = {
+        "admission": len(rows)==n and all(r["ready"] for r in rows) and len(set(sessions))==n,
+        "completion": all(not r["error"] for r in rows),
+        "continuity": all(not (r["seq_breaks"] or r["ts_breaks"]) for r in rows),
+        "video": all(r["vfps"]>=24.9 and r["min10"]>=24 for r in rows),
+        "audio": all(abs(r["afps"]/AUDIO_RATE-1)<.01 for r in rows),
+        "rtcp_seen": all(min(r["v_rtcp"],r["a_rtcp"])>0 for r in rows),
+        "options": len(rtts)==n*(seconds//2) and all(r["options_ok"]==seconds//2 for r in rows),
+        "latency": bool(rtts) and pctl(rtts,.99)<50,
+        "fd_recovered": before==after
+    }
+    return dict(n=n, ready=sum(r["ready"] for r in rows), distinct_sessions=len(set(sessions)),
+                completed=sum(not r["error"] for r in rows), seconds=seconds,
+                v_min=round(min(r["vfps"] for r in rows),4), v_median=pctl([r["vfps"] for r in rows],.5),
+                v_min10=min(r["min10"] for r in rows), a_min=round(min(r["afps"] for r in rows),4),
+                max_video_gap_ms=max(r["max_video_gap_ms"] for r in rows),
+                rtp_mbps=round(sum(r["rtp_bytes"] for r in rows)*8/seconds/1e6,3),
+                seq_breaks=sum(r["seq_breaks"] for r in rows), ts_breaks=sum(r["ts_breaks"] for r in rows),
+                options_ok=len(rtts), options_p99_ms=pctl(rtts,.99),fd_before=before,fd_after=after,
+                failed=[k for k,v in checks.items() if not v], short_pass=all(checks.values()))
+
+
+def run_level(exe, inputs, n, args, dest, tmp):
+    dest.mkdir()
+    with socket.socket() as s:
+        s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+        s.bind((HOST,PORT))  # fail if occupied; never terminate another server
+    jobs = []
+    ctx = mp.get_context("spawn")
+    barrier, start = ctx.Value("i",0), ctx.Value("d",0)
+    with (dest/"server.log").open("wb") as log:
+        server=sp.Popen([str(exe), *inputs],stdout=log,stderr=sp.STDOUT)
+        try:
+            base=Path(f"/proc/{server.pid}")
+            deadline=clock()+5
+            while True:
+                check(server.poll() is None, "server exited, see server.log")
+                inodes=set()
+                for fd in (base/"fd").iterdir():
+                    try:
+                        inodes.add(os.readlink(fd))
+                    except FileNotFoundError:
+                        continue
+                if any(len(parts)>9 and parts[1]=="0100007F:216A" and parts[3]=="0A"
+                       and "socket:["+parts[9]+"]" in inodes
+                       for parts in (s.split() for s in Path("/proc/net/tcp").read_text().splitlines())):
+                    break
+                check(clock()<deadline,"server did not bind 127.0.0.1:8554")
+                time.sleep(.05)
+            before=len(os.listdir(base/"fd"))
+            m=min(args.workers,n)
+            origin=clock()+1
+            files=[]
+            for w in range(m):
+                file=tmp/f"client-{n}-{w}.json"
+                p=ctx.Process(target=worker,args=(range(w,n,m),n,args,barrier,start,origin,file))
+                p.start()
+                jobs.append(p)
+                files.append(file)
+            print(f"[{n}] server PID {server.pid}, workers {m}, connecting...", flush=True)
+            def alive():
+                check(server.poll() is None,"server stopped unexpectedly")
+                check(all(p.exitcode in (None,0) for p in jobs),"receiver process failed")
+            while barrier.value<n:
+                alive()
+                check(clock()<origin+35, f"admission timeout {barrier.value}/{n}")
+                time.sleep(.05)
+            start.value=clock()+args.warm
+            end=start.value+args.seconds
+            print(f"[{n}] handshakes resolved, warm-up {args.warm}s, measuring {args.seconds}s",flush=True)
+            time.sleep(max(0,start.value-clock()))
+            samples=[sample(server.pid,jobs)]
+            while samples[-1]["t"]<end:
+                alive()
+                time.sleep(max(0,min(end,samples[-1]["t"]+.5)-clock()))
+                samples.append(sample(server.pid,jobs))
+            # Keep process stats available until the final sample, then reap.
+            for p in jobs:
+                p.join(max(0,end+15-clock()))
+                check(p.exitcode==0,"receiver timeout or failure")
+            for _ in range(50):
+                alive()
+                after=len(os.listdir(base/"fd"))
+                if after==before:
+                    break
+                time.sleep(.05)
+            raw=[json.loads(f.read_text(encoding="utf-8")) for f in files]
+            rows=sorted([r for g in raw for r in g["rows"]], key=lambda r:r["id"])
+            res=summary(rows,[v for g in raw for v in g["rtts"]],n,args.seconds,
+                        [v for g in raw for v in g["sessions"]],before,after)
+            first,last=samples[0],samples[-1]
+            for key in ("cpu","main","client"):
+                res[key+"_pct"]=round(100*(last[key]-first[key])/os.sysconf("SC_CLK_TCK")/(last["t"]-first["t"]),2)
+            res["rss_mib_peak"]=max(s["rss_mib"] for s in samples)
+            res["fd_peak"]=max(s["fds"] for s in samples)
+            res["clock_ticks_per_sec"]=os.sysconf("SC_CLK_TCK")
+            for s in samples:
+                s["t"]=round(s["t"]-start.value,4)
+            csv_write(dest/"clients.csv",rows)
+            csv_write(dest/"resources.csv",samples)
+            write_json(dest/"summary.json",res)
+            for r in [r for r in rows if r["error"]][:3]:
+                print(f"Client {r['id']}: {r['error']}")
+            print(json.dumps(res,ensure_ascii=False),flush=True)
+            return res
+        finally:
+            for p in jobs:
+                if p.is_alive():
+                    p.terminate()
+                p.join(3)
+            if server.poll() is None:
+                server.terminate()
+                try:
+                    server.wait(timeout=3)
+                except sp.TimeoutExpired:
+                    server.kill()
+                    server.wait()
+
+
+def self_test():
+    """Wire-format fixtures only. These are not server benchmarks."""
+    def wire(ch,payload):
+        return struct.pack("!BBH",36,ch,len(payload))+payload
+
+    def pkt(channel,seq,ts,marker=True):
+        audio=channel==8
+        return wire(channel,RTP.pack(128,(97 if audio else 96)+(128 if marker else 0),
+                    seq%65536,ts%4294967296,123)+(b"\0\x10\0\x08x" if audio else b"\x65v"))
+
+    def response(seq, body=b""):
+        return (f"RTSP/1.0 200 OK\r\nCSeq: {seq}\r\nContent-Length: {len(body)}\r\n\r\n".encode()+body)
+
+    p=Peer(0,[0],10)
+    p.cseq=1
+    from concurrent.futures import Future
+    p.pending=Future()
+    stream=(pkt(6,65535,-3600,False)+pkt(6,0,-3600)+response(1,b"SDP")+
+            pkt(6,1,0)+pkt(8,4,-1024)+pkt(8,5,0)+wire(7,b"\x80\xc8\0\0"))
+    for b in stream:
+        p.consume(bytes([b]),.01)
+    v,a=p.tracks
+    check(p.pending.result()[1]==b"SDP" and not p.buf and v.rtcp==1, "fragmented RTSP/RTCP")
+    check(v.total==2 and a.total==2 and not (a.gaps+v.gaps+a.bad_ts+v.bad_ts), "wrap/marker")
+    p.consume(pkt(6,3,7200)+pkt(8,6,1024),1.5)
+    check(v.gaps==1 and v.bad_ts==1 and a.total==3,"coalescing and gap detection")
+    bad=Peer(0,[0],10)
+    bad.data_received(b"RTSP/1.0 455 Method Not Valid in This State\r\nCSeq: 2\r\n\r\n")
+    check("455" in bad.error,"455 reporting")
+    malformed=Peer(0,[0],10)
+    malformed.data_received(wire(6,b"short"))
+    check("short RTP" in malformed.error,"truncation")
+    healthy=Peer(0,[0],10)
+    healthy.ready=True
+    for k in range(250):
+        healthy.consume(pkt(6,k*2,k*3600,False)+pkt(6,k*2+1,k*3600),k/25)
+    for k in range(431):
+        healthy.consume(pkt(8,k,k*1024),k/AUDIO_RATE)
+    healthy.consume(wire(7,b"\x80\xc8\0\0")+wire(9,b"\x80\xc8\0\0"),3)
+    healthy.rtts=[1.0]*5
+    healthy.sent=5
+    row=healthy.result()
+    check(summary([row],healthy.rtts,1,10,["one"],10,10)["short_pass"],"healthy fixture")
+    check(not summary([row,bad.result()],healthy.rtts,2,10,["one"],10,10)["short_pass"],"admission")
+    check(not summary([row,row],healthy.rtts*2,2,10,["one","one"],10,10)["short_pass"],"unique sessions")
+    check(not summary([row],[1,2,3,4,60],1,10,["one"],10,10)["short_pass"],"p99")
+    check(not summary([row],healthy.rtts,1,10,["one"],10,11)["short_pass"],"fd leak")
+    check(cpu_parse_test(),"proc parser")
+    print("OFFLINE PASS | framing, interleaving, marker, wrap, loss, timestamps, 455, malformed, "
+          "healthy/failed summaries, sessions, P99, FD, proc. No server capacity measured.")
+
+
+def cpu_parse_test():
+    fields=("S "+"0 "*10+"17 9 0 0").split()
+    with tempfile.TemporaryDirectory() as d:
+        f=Path(d)/"stat"
+        f.write_text("55 (server test) "+" ".join(fields))
+        return cpu_ticks(f)==26
+
+
+def main():
+    parser=argparse.ArgumentParser(description="Loopback only. A0 short test, no playback or external traffic.")
+    parser.add_argument("--self-test",action="store_true",help="check parser and verdicts offline, no Linux needed")
+    parser.add_argument("--ladder",action="store_true",help="64/256/512/1000; ONLY scratch copy changes admission to 1024")
+    parser.add_argument("--seconds",type=int,default=20,help="even timed interval, 10..120; default 20")
+    parser.add_argument("--warm",type=int,default=5,help="warmup after admission, 2..15 seconds")
+    parser.add_argument("--workers",type=int,default=4,help="receiving processes, 1..8")
+    parser.add_argument("--out",type=Path,default=Path.home()/"rtsp-a0-results")
+    args=parser.parse_args()
+    if args.self_test:
+        self_test()
+        return 0
+    check(sys.platform.startswith("linux"),"run in Ubuntu from the rtsp_server repository root")
+    import resource
+    check(10<=args.seconds<=120 and not args.seconds%2 and 2<=args.warm<=15 and 1<=args.workers<=8,
+          "invalid options, use --help")
+    root=Path.cwd()
+    for path in ("src/rtsp/RtspServer.h","media/audio_test.aac","CMakeLists.txt","main.cpp"):
+        check((root/path).is_file(),f"missing {path}; run from project root")
+    for tool in ("cmake","c++","ffmpeg"):
+        check(shutil.which(tool),f"missing {tool}")
+    levels=[64,256,512,1000] if args.ladder else [64]
+    soft,hard=resource.getrlimit(resource.RLIMIT_NOFILE)
+    check(soft<0 or soft>=max(levels)+16, f"open file limit {soft} too low; check ulimit -Sn / -Hn")
+    with socket.socket() as probe:
+        probe.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+        probe.bind((HOST,PORT))
+    out=args.out.expanduser()/f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+    out.mkdir(parents=True,exist_ok=False)
+    print("RESULTS:",out,flush=True)
+    def git(*cmd):
+        if shutil.which("git"):
+            p=sp.run(["git",*cmd],capture_output=True,text=True)
+            if p.returncode==0:
+                return p.stdout.strip()
+        return "unknown"
+    env=dict(version=VERSION,platform=platform.platform(),python=sys.version,vcpus=os.cpu_count(),
+          git_head=git("rev-parse","HEAD"),source_changes=git("status","--porcelain","--","src","main.cpp","CMakeLists.txt"),
+          soft_fd=soft,hard_fd=hard,levels=levels,limit=1024 if args.ladder else 64,
+          workers=args.workers,warm=args.warm,seconds=args.seconds,server_flags="-O2 -DNDEBUG",
+          transport="127.0.0.1 TCP interleaved 6-7/8-9, shared /test; OPTIONS per 2s, no RR",
+          ffmpeg=sp.check_output(["ffmpeg","-version"],text=True).splitlines()[0])
+    results=[]
+    with tempfile.TemporaryDirectory(prefix="rtsp-a0-") as folder:
+        tmp=Path(folder)
+        exe=build(root,tmp,args.ladder)
+        inputs,meta=media(root,tmp,args.seconds+args.warm+50)
+        write_json(out/"environment.json",{**env,**meta})
+        for n in levels:
+            res=run_level(exe,inputs,n,args,out/str(n),tmp)
+            results.append(res)
+            write_json(out/"summary.json",results)
+            # A small fps miss at 512 is exactly what this experiment investigates.
+            if (res["ready"]!=n or res["completed"]!=n or res["fd_after"]!=res["fd_before"]
+                or res["seq_breaks"] or res["ts_breaks"] or res["v_min"]<20 or res["a_min"]<38):
+                print("Stopping ladder: admission, integrity, resource or severe rate problem.")
+                break
+    print("RESULTS:",out)
+    print("Short run only. No inference about long-term or physical-network capacity.")
+    return 0 if len(results)==len(levels) and all(x["short_pass"] for x in results) else 1
+
+
+if __name__=="__main__":
+    try:
+        sys.exit(main())
+    except (OSError,ValueError,sp.CalledProcessError) as exc:
+        print("A0 ERROR:",exc,file=sys.stderr)
+        sys.exit(2)
