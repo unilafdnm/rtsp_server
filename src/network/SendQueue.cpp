@@ -24,6 +24,67 @@ size_t SendItem::remaining() const noexcept{
 }
 
 
+size_t SendItem::buildIov(struct iovec* iov,size_t maxBytes) const noexcept{
+
+    if(!iov || maxBytes == 0 || remaining() == 0){
+        return 0;
+    }
+
+    size_t count = 0;
+
+    size_t num = std::min(remaining(),maxBytes);
+
+    if(!isRtp()){
+
+        iov[count].iov_base = const_cast<uint8_t*>(buffer.data() + offset);
+
+        int len = buffer.size() - offset;
+
+        if(len <= num){
+            iov[count].iov_len = len;
+        }else{
+            iov[count].iov_len = num;
+        }
+
+        count++;
+        return count;
+    }
+
+
+    if(offset < header.size()){
+        iov[count].iov_base = const_cast<uint8_t*>(header.data() + offset);
+
+        int len = header.size() - offset;
+
+        if(len < num){
+            iov[count++].iov_len = len;
+            num -= len;
+        }else{
+            iov[count++].iov_len = num;
+            return count;
+        }
+    }
+
+    size_t rtpOffset = offset > header.size() ? offset - header.size() : 0;
+
+    int len = packet->size() - rtpOffset;
+
+
+
+    iov[count].iov_base = const_cast<uint8_t*>(packet->data() + rtpOffset);
+
+    if(len < num){
+        iov[count++].iov_len = len;
+        num -= len;
+    }else{
+        iov[count++].iov_len = num;
+        return count;
+    }
+
+    return count;
+
+}
+
 bool SendQueue::empty() const noexcept{
 
     return mQueue.empty();

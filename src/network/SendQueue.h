@@ -6,6 +6,7 @@
 #include <deque>
 #include <memory>
 #include <vector>
+#include<sys/uio.h>
 
 #include "Rtp.h"
 
@@ -15,13 +16,14 @@ struct SendItem{
     size_t totalSize() const noexcept;
     size_t remaining() const noexcept;
 
+    size_t buildIov(struct iovec* iov,size_t maxBytes) const noexcept;
 
     std::array<uint8_t,4> header{};
     
     RtpPacketPtr packet;
     std::vector<uint8_t> buffer;
 
-    size_t offset;
+    size_t offset = 0;
 
 
 
