@@ -7,6 +7,7 @@
 #include"SendQueue.h"
 
 #include <cstddef>
+#include<sys/types.h>
 
 class TcpConnection{
 
@@ -30,6 +31,7 @@ protected:
 
     static constexpr int MAX_PENDING_INPUT = 128 * 1024;
 
+
     void touchActivity() noexcept;
     Timer::TimeStamp getLastActivity()const noexcept{
         return mLastActivity;
@@ -52,10 +54,13 @@ protected:
     size_t tryFlushMedia(size_t byteBudget);
 
 private:
+    static constexpr size_t MAX_IOV_COUNT = 64;
     static void readCallback(void* arg);
     static void writeCallback(void* arg);
     static void errorCallback(void* arg);
     
+    ssize_t sendPendingOnce(size_t byteBudget);
+
     bool mClosing=false;
 
     Timer::TimeStamp mLastActivity = 0;

@@ -106,7 +106,7 @@ size_t SendQueue::buildIov(struct iovec* iov,size_t maxIov,size_t maxBytes) cons
             break;
         }
 
-        int n=item.buildIov(iov + count,maxBytes);
+        const size_t n=item.buildIov(iov + count,maxBytes);
 
         if(n == 0) break;
 

@@ -5,6 +5,10 @@
 #include <cerrno>
 #include <stdexcept>
 #include<memory>
+#include<sys/socket.h>
+#include<sys/uio.h>
+
+
 TcpConnection::TcpConnection(UsageEnvironment* env,int clientFd)
 
     :mEnv(env),mClientFd(clientFd),mClientIOEvent(nullptr)
@@ -152,30 +156,28 @@ void TcpConnection::handleWrite(){
 
     int remaining = MAX_WRITE_PER_ENENT;
 
-    while(mOutBuffer.readableBytes() > 0 && remaining > 0){
+    while(!mSendQueue.empty() && remaining > 0){
 
-        int size = std::min(mOutBuffer.readableBytes(),remaining);
+        ssize_t n =sendPendingOnce(remaining);
 
-        ssize_t n=::send(mClientFd,mOutBuffer.peek(),size,MSG_NOSIGNAL);
+
         if(n > 0){
-            mOutBuffer.retrieve(n);
-            remaining -=static_cast<int>(n);
+            remaining -= static_cast<size_t>(n);
+        
+        }else if(n < 0 && errno == EINTR){
             continue;
-        }else if(n <0 && errno==EINTR){
-            continue;
-        }else if(n <0 && (errno == EAGAIN || errno ==EWOULDBLOCK)){
+        }else if(n<0 && (errno == EAGAIN || errno == EWOULDBLOCK)){
+            return;
+        }else{
+            handleDisConnect();
             return;
         }
 
-        handleDisConnect();
-        return;
-
     }
 
-    if(mOutBuffer.readableBytes() == 0){
+    if(mSendQueue.empty()){
         disableWriteHandling();
     }
-
 }
 void TcpConnection::handleError(){
 
@@ -186,13 +188,7 @@ void TcpConnection::handleError(){
 size_t TcpConnection::tryFlushMedia(size_t byteBudget){
 
 
-    if(isClosing()){
-        return 0;
-    }
-
-    const int pending = mOutBuffer.readableBytes();
-
-    if(pending <= 0){
+    if(isClosing() || mSendQueue.empty()){
         return 0;
     }
 
@@ -207,15 +203,13 @@ size_t TcpConnection::tryFlushMedia(size_t byteBudget){
         return 0;
     }
 
-    const size_t size = std::min({static_cast<size_t>(pending),static_cast<size_t>(MAX_WRITE_PER_ENENT)});
+    const size_t budget = std::min(byteBudget,static_cast<size_t>(MAX_WRITE_PER_ENENT));
 
-    const ssize_t n= ::send(mClientFd,mOutBuffer.peek(),size,MSG_NOSIGNAL | MSG_DONTWAIT);
+    ssize_t n = sendPendingOnce(budget);
 
     size_t written = 0;
 
     if(n > 0){
-
-        mOutBuffer.retrieve(static_cast<int>(n));
         written = static_cast<int>(n);
     }
     else if(n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)){
@@ -225,7 +219,7 @@ size_t TcpConnection::tryFlushMedia(size_t byteBudget){
         return 0;
     }
 
-    if(mOutBuffer.readableBytes() > 0){
+    if(!mSendQueue.empty()){
         enableWriteHandling();
     }
 
@@ -276,4 +270,37 @@ void TcpConnection::errorCallback(void* arg){
 
 void TcpConnection::touchActivity() noexcept{
     mLastActivity = Timer::getCurTime();
+}
+
+
+ssize_t TcpConnection::sendPendingOnce(size_t byteBudget){
+
+    if(byteBudget == 0 || mSendQueue.empty()){
+        return 0;
+    }
+
+    struct iovec iov[MAX_IOV_COUNT];
+
+    size_t count=mSendQueue.buildIov(iov,MAX_IOV_COUNT,byteBudget);
+
+    if(count == 0){
+        errno = EIO;
+        return -1;
+    }
+
+    struct msghdr msg{};
+    msg.msg_iov =iov;
+    msg.msg_iovlen = count;
+
+    ssize_t n=::sendmsg(mClientFd,&msg,MSG_NOSIGNAL | MSG_DONTWAIT);
+
+    if(n >0 ){
+        mSendQueue.retrieve(static_cast<size_t>(n));
+    }else if(n == 0){
+        errno = EIO;
+        return -1;
+    }
+
+    return n;
+
 }
