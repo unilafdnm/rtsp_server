@@ -154,7 +154,7 @@ void TcpConnection::handleWrite(){
         return;
     }
 
-    int remaining = MAX_WRITE_PER_ENENT;
+    size_t remaining = MAX_WRITE_PER_ENENT;
 
     while(!mSendQueue.empty() && remaining > 0){
 
@@ -210,7 +210,7 @@ size_t TcpConnection::tryFlushMedia(size_t byteBudget){
     size_t written = 0;
 
     if(n > 0){
-        written = static_cast<int>(n);
+        written = static_cast<size_t>(n);
     }
     else if(n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)){
 

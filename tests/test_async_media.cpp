@@ -175,7 +175,7 @@ private:
     uint32_t mStep;
 };
 
-void discardPacket(void*, const RtpPacket&) {}
+void discardPacket(void*, const RtpPacketPtr&) {}
 
 bool hasSenderTime(ProbeSink& sink) {
     uint64_t ntp = 0;

@@ -206,7 +206,7 @@ void MediaSession::handleFrameDone(TrackId trackId,bool complete){
     size_t index = start;
 
     for(size_t i =0 ; i < count;i++){
-        auto* instance = instances[i];
+        auto* instance = instances[index];
         const size_t budget = i < directCount ? byteBudget : 0;
 
         const size_t written = instance->flushFrame(budget);

@@ -110,7 +110,7 @@ size_t SendQueue::buildIov(struct iovec* iov,size_t maxIov,size_t maxBytes) cons
 
         if(n == 0) break;
 
-        for(int i=0;i<n;i++){
+        for(size_t i=0;i<n;i++){
             maxBytes -=iov[count+i].iov_len;
         }
 
