@@ -3,10 +3,14 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include<memory>
+
 
 class RtpPacket{
 
 public:
+
+
     static constexpr size_t HEADER_SIZE=12;
     static constexpr size_t MAX_PAYLOAD_SIZE=1400;
 
@@ -22,3 +26,5 @@ private:
     std::array<uint8_t,HEADER_SIZE+MAX_PAYLOAD_SIZE> mBuffer{0x80};
     size_t mPayloadSize=0;
 };
+
+using RtpPacketPtr = std::shared_ptr<const RtpPacket>;

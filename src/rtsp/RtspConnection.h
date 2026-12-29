@@ -90,6 +90,7 @@ private:
 
     static bool cbSendRtpPacket(void* arg,const uint8_t* data,size_t size);
     static bool cbSendRtpInterleaved(void* arg,uint8_t channel,const uint8_t* data,size_t size);
+    static size_t cbFlushRtpFrame(void* arg,size_t byteBudget);
 
     int sendMessage(const void* buf,int size);
     int sendMessage();

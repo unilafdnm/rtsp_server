@@ -183,7 +183,55 @@ void TcpConnection::handleError(){
 
 }
 
+size_t TcpConnection::tryFlushMedia(size_t byteBudget){
 
+
+    if(isClosing()){
+        return 0;
+    }
+
+    const int pending = mOutBuffer.readableBytes();
+
+    if(pending <= 0){
+        return 0;
+    }
+
+    //已经关注EPOLLOUT，说明存在待处理数据。交还给原来的handleWrite()
+    if(mClientIOEvent->getEvent() & IOEvent::EVENT_WRITE){
+        return 0;
+    }
+
+    //当前媒体帧的主动发送预算已经耗尽
+    if(byteBudget == 0){
+        enableWriteHandling();
+        return 0;
+    }
+
+    const size_t size = std::min({static_cast<size_t>(pending),static_cast<size_t>(MAX_WRITE_PER_ENENT)});
+
+    const ssize_t n= ::send(mClientFd,mOutBuffer.peek(),size,MSG_NOSIGNAL | MSG_DONTWAIT);
+
+    size_t written = 0;
+
+    if(n > 0){
+
+        mOutBuffer.retrieve(static_cast<int>(n));
+        written = static_cast<int>(n);
+    }
+    else if(n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)){
+
+    }else{
+        handleDisConnect();
+        return 0;
+    }
+
+    if(mOutBuffer.readableBytes() > 0){
+        enableWriteHandling();
+    }
+
+    return written;
+
+}
 
 
 

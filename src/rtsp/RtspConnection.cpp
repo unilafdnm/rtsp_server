@@ -616,6 +616,8 @@ bool RtspConnection::handleCmdSetup(){
         if(isTcp){
             // 6. 创建 TCP RtpInstance
             instance=std::make_unique<RtpInstance>(static_cast<uint8_t>(rtpValue),cbSendRtpInterleaved,this);
+            instance->setFrameFlushCallback(cbFlushRtpFrame);
+            
             rtcpInstance=std::make_unique<RtcpInstance>(static_cast<uint8_t>(rtcpValue),cbSendRtpPacket,this);
         }else{
 
@@ -1040,12 +1042,23 @@ bool RtspConnection::cbSendRtpInterleaved(void* arg,uint8_t channel,const uint8_
         return false;
     }
 
-    conn->enableWriteHandling();
     return !conn->isClosing();
 
 
 }
 
+
+size_t RtspConnection::cbFlushRtpFrame(void* arg,size_t byteBudget){
+    
+    if(!arg){
+        return 0;
+    }
+
+    auto* conn=static_cast<RtspConnection*>(arg);
+
+    return conn->tryFlushMedia(byteBudget);
+
+}
 
 
 int RtspConnection::sendMessage(const void* buf, int size)

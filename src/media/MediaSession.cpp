@@ -23,6 +23,7 @@ MediaSession::~MediaSession(){
         if(sink){
             sink->stop();
             sink->setSendPacketCallback(nullptr,nullptr);
+            sink->setFrameDoneCallback(nullptr,nullptr);
         }
 
     }
@@ -90,6 +91,8 @@ bool MediaSession::addRtpSink(TrackId trackId,RtpSink* sink){
     sink->setSendPacketCallback(trackId == TrackId0 ? cbSendTrack0 : cbSendTrack1
         ,this);
 
+    sink->setFrameDoneCallback(trackId == TrackId0?cbFrameDoneTrack0:cbFrameDoneTrack1,this);
+
     return true;
 
 }
@@ -135,7 +138,7 @@ bool MediaSession::removeRtpInstance(TrackId trackId,RtpInstance* instance){
     return true;
 }
 
-void MediaSession::cbSendTrack0(void *arg,const RtpPacket& packet){
+void MediaSession::cbSendTrack0(void *arg,const RtpPacketPtr& packet){
     
     auto* session=static_cast<MediaSession*>(arg);
 
@@ -143,7 +146,7 @@ void MediaSession::cbSendTrack0(void *arg,const RtpPacket& packet){
 
 }
 
-void MediaSession::cbSendTrack1(void *arg,const RtpPacket& packet){
+void MediaSession::cbSendTrack1(void *arg,const RtpPacketPtr& packet){
     
     auto* session=static_cast<MediaSession*>(arg);
     session->handleSendPacket(TrackId1,packet);
@@ -162,12 +165,61 @@ RtpSink* MediaSession::getRtpSink(TrackId trackId)const{
 }
 
 
-void MediaSession::handleSendPacket(TrackId trackId,const RtpPacket& packet){
+void MediaSession::handleSendPacket(TrackId trackId,const RtpPacketPtr& packet){
 
     for(auto& instance : mRtpInstance[trackId]){
 
         instance->sendPacket(packet);
 
     }
+
+}
+
+void MediaSession::cbFrameDoneTrack0(void* arg,bool complete){
+    auto* session = static_cast<MediaSession*>(arg);
+    session->handleFrameDone(TrackId0,complete);
+}
+
+void MediaSession::cbFrameDoneTrack1(void* arg,bool complete){
+    auto* session = static_cast<MediaSession*>(arg);
+    session->handleFrameDone(TrackId1,complete);
+}
+
+void MediaSession::handleFrameDone(TrackId trackId,bool complete){
+
+    auto& instances = mRtpInstance[trackId];
+
+    const size_t count = instances.size();
+
+    if(count == 0){
+        mFlushCursor[trackId] = 0;
+        return ;
+    }
+
+    //异常帧不执行主动发送，只进行写事件回退
+    size_t byteBudget = complete ? MAX_DIRECT_BYTES : 0;
+
+    const size_t directCount = complete ? std::min(count,MAX_DIRECT_CONNECTIONS) : 0;
+
+    const size_t start = mFlushCursor[trackId] % count;
+
+    size_t index = start;
+
+    for(size_t i =0 ; i < count;i++){
+        auto* instance = instances[i];
+        const size_t budget = i < directCount ? byteBudget : 0;
+
+        const size_t written = instance->flushFrame(budget);
+        byteBudget -=written;
+
+        ++index;
+
+        if(index == count){
+            index =0;
+        }
+
+    }
+
+    mFlushCursor[trackId] = (start +directCount)%count;
 
 }

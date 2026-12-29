@@ -5,6 +5,7 @@
 #include"Buffer.h"
 #include"Timer.h"
 
+#include <cstddef>
 
 class TcpConnection{
 
@@ -46,6 +47,8 @@ protected:
     virtual void handleError();
 
     void handleDisConnect();
+
+    size_t tryFlushMedia(size_t byteBudget);
 
 private:
     static void readCallback(void* arg);

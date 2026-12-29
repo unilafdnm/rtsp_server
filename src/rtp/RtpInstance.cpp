@@ -66,10 +66,10 @@ RtpInstance::~RtpInstance(){
 }
 
 
-bool RtpInstance::sendPacket(const RtpPacket& packet){
+bool RtpInstance::sendPacket(const RtpPacketPtr& packet){
 
 
-    size_t len=packet.size();
+    size_t len=packet->size();
     if(len < RtpPacket::HEADER_SIZE){
         return false;
     }
@@ -77,15 +77,15 @@ bool RtpInstance::sendPacket(const RtpPacket& packet){
 
 
     if(mTcpSendCallback){        
-        sent=mTcpSendCallback(mTcpSendArg,mChannel,packet.data(),len);
+        sent=mTcpSendCallback(mTcpSendArg,mChannel,packet->data(),len);
 
     }else{
         int ret;
         do{
-            ret=sockets::sendto(mFd,packet.data(),static_cast<size_t>(packet.size()),mPeerAddr.getAddr());
+            ret=sockets::sendto(mFd,packet->data(),static_cast<size_t>(packet->size()),mPeerAddr.getAddr());
         }while(ret<0 && errno == EINTR);
 
-        sent= ret == static_cast<int>(packet.size());
+        sent= ret == static_cast<int>(packet->size());
     }
 
     if(sent){
@@ -96,6 +96,22 @@ bool RtpInstance::sendPacket(const RtpPacket& packet){
     }
     return sent;
 }
+
+void RtpInstance::setFrameFlushCallback(FrameFlushCallback cb){
+    mFrameFlushCallback = cb;
+}
+
+size_t RtpInstance::flushFrame(size_t byteBudget){
+
+    if(!mFrameFlushCallback){
+        return 0;
+    }
+
+    return mFrameFlushCallback(mTcpSendArg,byteBudget);
+
+}
+
+
 
 uint16_t RtpInstance::getLocalPort()const{
 

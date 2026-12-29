@@ -238,6 +238,12 @@ void RtpSink::cbFrameReady(void* arg){
     sink->handleFrameReady();
 }
 
+void RtpSink::setFrameDoneCallback(FrameDoneCallback cb,void* arg){
+    mFrameDoneArg = arg;
+    mFrameDoneCallback = cb;
+}
+
+
 void RtpSink::handleFrameReady(){
 
     uint64_t value = 0;
@@ -320,10 +326,19 @@ bool RtpSink::handleTimeout(){
         handleFrame(*frame);
     } catch (...) {
         mSource->putFrame(frame);
+
+        if(mFrameDoneCallback){
+            mFrameDoneCallback(mFrameDoneArg,false);
+        }
+
         throw;
     }
 
     mSource->putFrame(frame);
+
+    if(mFrameDoneCallback){
+        mFrameDoneCallback(mFrameDoneArg,true);
+    }
 
     return true;
 
@@ -338,16 +353,18 @@ bool RtpSink::sendPacket(const uint8_t* data,size_t size,bool market){
 
     if(!mSendCallback) return false;
 
-    RtpPacket packet;
+    auto packet = std::make_shared<RtpPacket>();
 
-    if(!packet.setHeader(mPayloadType,market,mSeq,mTimestamp,mSsrc) || 
-            !packet.setPayload(data,size)){
+    if(!packet->setHeader(mPayloadType,market,mSeq,mTimestamp,mSsrc) || 
+            !packet->setPayload(data,size)){
         return false;
     }
 
     ++mSeq;
 
-    mSendCallback(mSendArg,packet);
+    RtpPacketPtr readonlyPacket = std::move(packet);
+
+    mSendCallback(mSendArg,readonlyPacket);
     return true;
 
 

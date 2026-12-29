@@ -21,6 +21,11 @@ public:
         TrackIdMax=2
     };
 
+    static constexpr size_t MAX_DIRECT_CONNECTIONS = 256;
+    static constexpr size_t MAX_DIRECT_BYTES = 4*1024*1024;
+
+
+
     static MediaSession* createNew(const std::string& name);
 
     explicit MediaSession(const std::string& name);
@@ -42,10 +47,18 @@ public:
     bool removeRtpInstance(TrackId trackId,RtpInstance* instance);
 
 private:
-    static void cbSendTrack0(void* arg,const RtpPacket& packet);
-    static void cbSendTrack1(void* arg,const RtpPacket& packet);
+    static void cbSendTrack0(void* arg,const RtpPacketPtr& packet);
+    static void cbSendTrack1(void* arg,const RtpPacketPtr& packet);
 
-    void handleSendPacket(TrackId trackId,const RtpPacket& packet);
+    static void cbFrameDoneTrack0(void* arg,bool complete);
+    static void cbFrameDoneTrack1(void* arg,bool complete);
+    
+
+    void handleFrameDone(TrackId trackId,bool complete);
+
+
+
+    void handleSendPacket(TrackId trackId,const RtpPacketPtr& packet);
 
 
 private:
@@ -56,5 +69,7 @@ private:
     std::array<std::vector<RtpInstance*>,TrackIdMax> mRtpInstance;
 
     uint64_t mSdpSessionId;
+
+    std::array<size_t,TrackIdMax> mFlushCursor{};
 
 };

@@ -8,7 +8,8 @@
 class RtpSink{
 
 public:
-    using SendPacketCallback =void(*)(void*, const RtpPacket&);
+    using SendPacketCallback =void(*)(void*, const RtpPacketPtr&);
+    using FrameDoneCallback = void (*)(void*,bool);
 
     virtual ~RtpSink();
 
@@ -56,6 +57,8 @@ public:
     void cancelFrameTimer();
 
     void scheduleFollowingFrame();
+
+    void setFrameDoneCallback(FrameDoneCallback cb,void* arg);
 
 
 protected:
@@ -107,5 +110,8 @@ private:
     bool mRunning = false;
     Timer::TimeInterval mIntervalMs = 0;
     std::unique_ptr<IOEvent> mNotifyIoEvent;
+
+    FrameDoneCallback mFrameDoneCallback = nullptr;
+    void* mFrameDoneArg = nullptr;
 
 };

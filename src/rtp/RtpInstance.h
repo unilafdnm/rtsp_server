@@ -12,6 +12,9 @@ public:
 
     using TcpSendCallback=bool (*)(void*,uint8_t,const uint8_t*,size_t);
 
+    using FrameFlushCallback = size_t (*)(void*,size_t);
+
+
     //UDP模式
     RtpInstance(const std::string& peerIp,uint16_t peerPort,uint16_t loaclPort=0);
     
@@ -27,7 +30,11 @@ public:
         return mFd;
     }
 
-    bool sendPacket(const RtpPacket& packet);
+    bool sendPacket(const RtpPacketPtr& packet);
+
+    void setFrameFlushCallback(FrameFlushCallback cb);
+    size_t flushFrame(size_t byteBudget);
+
 
     uint16_t getLocalPort()const;
 
@@ -38,6 +45,8 @@ public:
     uint32_t getOctetCount()const{
         return mOctetCount;
     }
+
+
 
 
 private:
@@ -53,6 +62,8 @@ private:
 
     uint32_t mPacketCount=0;
     uint32_t mOctetCount=0;
+
+    FrameFlushCallback mFrameFlushCallback = nullptr;
 
 
 };
