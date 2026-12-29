@@ -25,6 +25,7 @@ add_library(rtsp_core STATIC
 
     # 网络模块
     ${CMAKE_CURRENT_SOURCE_DIR}/src/network/Buffer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/network/SendQueue.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/network/SocketsOps.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/network/InetAddress.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/network/TcpConnection.cpp

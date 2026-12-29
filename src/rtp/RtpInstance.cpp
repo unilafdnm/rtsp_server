@@ -77,7 +77,7 @@ bool RtpInstance::sendPacket(const RtpPacketPtr& packet){
 
 
     if(mTcpSendCallback){        
-        sent=mTcpSendCallback(mTcpSendArg,mChannel,packet->data(),len);
+        sent=mTcpSendCallback(mTcpSendArg,mChannel,packet);
 
     }else{
         int ret;

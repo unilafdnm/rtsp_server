@@ -4,6 +4,7 @@
 #include"io_event.h"
 #include"Buffer.h"
 #include"Timer.h"
+#include"SendQueue.h"
 
 #include <cstddef>
 
@@ -69,7 +70,7 @@ protected:
     void* mArg;
 
     Buffer mInputBuffer;
-    Buffer mOutBuffer;
+    SendQueue mSendQueue;
 
     char mBuffer[2048];
 

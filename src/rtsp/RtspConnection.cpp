@@ -997,9 +997,9 @@ bool RtspConnection::cbSendRtpPacket(void* arg,const uint8_t* data,size_t size){
 
 
 }
-bool RtspConnection::cbSendRtpInterleaved(void* arg,uint8_t channel,const uint8_t* data,size_t size){
+bool RtspConnection::cbSendRtpInterleaved(void* arg,uint8_t channel,const RtpPacketPtr& packet){
     //1.检查参数
-    if(!arg || !data || size < RtpPacket::HEADER_SIZE || size > 0xffff){
+    if(!arg || !packet ||packet->size() < RtpPacket::HEADER_SIZE || packet->size() > 0xffff){
         return false;
     }
 
@@ -1011,9 +1011,9 @@ bool RtspConnection::cbSendRtpInterleaved(void* arg,uint8_t channel,const uint8_
 
     constexpr int headerSize = 4;
 
-    const int incoming = headerSize + static_cast<int>(size);
+    const int incoming = headerSize + static_cast<int>(packet->size());
 
-    const int pending = conn->mOutBuffer.readableBytes();
+    const int pending = conn->mSendQueue.readableBytes();
 
     //检查发送队列上限
     if(pending > MAX_PENDING_OUTPUT || incoming > MAX_PENDING_OUTPUT - pending){
@@ -1025,17 +1025,9 @@ bool RtspConnection::cbSendRtpInterleaved(void* arg,uint8_t channel,const uint8_
 
     }
 
-    //构造TCP Interleaved Header
-    const uint8_t header[headerSize]={
-        0x24,
-        channel,
-        static_cast<uint8_t>(size>>8),
-        static_cast<uint8_t>(size)
-    };
-
     //交错头和RTP数据直接写入Buffer
     try{
-        conn->mOutBuffer.appendTwo(header,headerSize,data,static_cast<int>(size));
+        conn->mSendQueue.appendRtp(channel,packet);
     }
     catch(const std::exception& ){
         conn->handleDisConnect();
@@ -1071,7 +1063,7 @@ int RtspConnection::sendMessage(const void* buf, int size)
         return 0;
     }
 
-    int pending = mOutBuffer.readableBytes();
+    int pending = mSendQueue.readableBytes();
 
     if(pending > MAX_PENDING_OUTPUT || size > MAX_PENDING_OUTPUT - pending){
         std::fprintf(stderr,"[Backpressure] fd=%d ""pending=%d incoming=%d\n",mClientFd,pending,size);
@@ -1082,7 +1074,7 @@ int RtspConnection::sendMessage(const void* buf, int size)
     }
 
     try{
-        mOutBuffer.append(buf,size);
+        mSendQueue.append(buf,size);
     }catch(const std::exception&){
         handleDisConnect();
         return -1;
@@ -1101,7 +1093,7 @@ int RtspConnection::sendMessage(){
         return -1;
     }
 
-    int pending = mOutBuffer.readableBytes();
+    int pending = mSendQueue.readableBytes();
 
     if (pending > 0) {
         enableWriteHandling();

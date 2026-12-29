@@ -10,7 +10,7 @@ class RtpInstance{
 
 public:
 
-    using TcpSendCallback=bool (*)(void*,uint8_t,const uint8_t*,size_t);
+    using TcpSendCallback=bool (*)(void*,uint8_t,const RtpPacketPtr&);
 
     using FrameFlushCallback = size_t (*)(void*,size_t);
 
