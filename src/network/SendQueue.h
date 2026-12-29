@@ -24,14 +24,18 @@ struct SendItem{
     std::vector<uint8_t> buffer;
 
     size_t offset = 0;
-
-
-
 };
+
+
+
+
 
 class SendQueue{
 
 public:
+    size_t buildIov(struct iovec* iov,size_t maxIov,size_t maxBytes) const noexcept;
+
+
     bool empty() const noexcept;
 
     size_t readableBytes()const noexcept;

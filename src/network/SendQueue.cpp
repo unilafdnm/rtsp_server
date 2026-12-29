@@ -1,7 +1,7 @@
 #include"SendQueue.h"
 
 #include<utility>
-
+#include <algorithm>
 
 bool SendItem::isRtp() const noexcept{
 
@@ -33,12 +33,13 @@ size_t SendItem::buildIov(struct iovec* iov,size_t maxBytes) const noexcept{
     size_t count = 0;
 
     size_t num = std::min(remaining(),maxBytes);
+    size_t len = 0;
 
     if(!isRtp()){
 
         iov[count].iov_base = const_cast<uint8_t*>(buffer.data() + offset);
 
-        int len = buffer.size() - offset;
+         len = buffer.size() - offset;
 
         if(len <= num){
             iov[count].iov_len = len;
@@ -54,7 +55,7 @@ size_t SendItem::buildIov(struct iovec* iov,size_t maxBytes) const noexcept{
     if(offset < header.size()){
         iov[count].iov_base = const_cast<uint8_t*>(header.data() + offset);
 
-        int len = header.size() - offset;
+        len = header.size() - offset;
 
         if(len < num){
             iov[count++].iov_len = len;
@@ -67,7 +68,7 @@ size_t SendItem::buildIov(struct iovec* iov,size_t maxBytes) const noexcept{
 
     size_t rtpOffset = offset > header.size() ? offset - header.size() : 0;
 
-    int len = packet->size() - rtpOffset;
+    len = packet->size() - rtpOffset;
 
 
 
@@ -79,6 +80,42 @@ size_t SendItem::buildIov(struct iovec* iov,size_t maxBytes) const noexcept{
     }else{
         iov[count++].iov_len = num;
         return count;
+    }
+
+    return count;
+
+}
+
+
+
+size_t SendQueue::buildIov(struct iovec* iov,size_t maxIov,size_t maxBytes) const noexcept{
+
+    if(!iov || maxIov <2 || maxBytes == 0){
+        return 0;
+    }
+
+    size_t count = 0;
+
+    for(const auto& item : mQueue){
+
+        if(maxIov - count < 2){
+            break;
+        }
+
+        if(maxBytes == 0){
+            break;
+        }
+
+        int n=item.buildIov(iov + count,maxBytes);
+
+        if(n == 0) break;
+
+        for(int i=0;i<n;i++){
+            maxBytes -=iov[count+i].iov_len;
+        }
+
+        count+=n;
+
     }
 
     return count;
