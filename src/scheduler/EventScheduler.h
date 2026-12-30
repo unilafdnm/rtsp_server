@@ -4,12 +4,20 @@
 #include"TriggerEvent.h"
 #include"Timer.h"
 #include<vector>
+#include <functional>
+#include <mutex>
+#include <utility>
+#include<atomic>
 
 class TimerManager;
 
 class EventScheduler{
 
 public:
+    using Task = std::function<void()>;
+
+    bool post(Task task);
+
     EventScheduler();
     ~EventScheduler();
 
@@ -40,10 +48,30 @@ public:
 
 
 private:
-    bool mQuit{false};
+
+    void cleanup() noexcept;
+
+    static constexpr size_t MAX_PENDING_TASKS = 4096;
+
+    std::mutex mTaskMutex;
+    std::vector<Task> mPendingTasks;
+    
+    void handlePendingTasks();
+
+    std::atomic<bool> mQuit{false};
     Poller* mPoller{nullptr};
 
     std::vector<TriggerEvent*> mTriggerEvents;
 
     TimerManager* mTimerManager{nullptr};
+
+    //跨线程通知
+    int mWakeupFd = -1;
+    IOEvent* mWakeupEvent = nullptr;
+    void wakeup();
+    void handlewakeup();
+    static void wakeupCallback(void* arg);
+
+
+
 };
