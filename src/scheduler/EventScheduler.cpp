@@ -72,7 +72,7 @@ bool EventScheduler::post(Task task){
     {
         std::lock_guard<std::mutex> lock(mTaskMutex);
 
-        if(mPendingTasks.size() >= MAX_PENDING_TASKS){
+        if(mQuit || mPendingTasks.size() >= MAX_PENDING_TASKS){
             return false;
         }
 
@@ -129,11 +129,13 @@ void EventScheduler::handleTriggerEvent(){
 
 void EventScheduler::loop(){
 
-    while(!mQuit){
+    while(true){
         handleTriggerEvent();
         handlePendingTasks();
 
         if(mQuit){
+
+            
             break;
         }
 
@@ -178,7 +180,12 @@ bool EventScheduler::removeTimedVent(Timer::TimerId timerId){
 }
 
 void EventScheduler::quit() noexcept{
-    mQuit=true;
+
+    {
+        std::lock_guard<std::mutex> lock(mTaskMutex);
+        mQuit=true;
+    }
+
     wakeup();
 }
 

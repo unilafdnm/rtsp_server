@@ -27,7 +27,7 @@ public:
 
     void addConnection() noexcept;
 
-    void removeConncetion() noexcept;
+    void removeConnection() noexcept;
 
     EventScheduler* scheduler() noexcept;
 

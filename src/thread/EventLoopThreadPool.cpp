@@ -3,15 +3,16 @@
 #include<cstddef>
 #include<errno.h>
 #include<cstddef>
+#include<stdexcept>
 EventLoopThreadPool::EventLoopThreadPool(size_t threadCount){
 
     if(threadCount == 0){
-        return;
+        throw std::invalid_argument("threadCount must be positive");
     }
 
     mThreads.reserve(threadCount);
 
-    for(int i=0;i<threadCount;i++){
+    for(size_t i=0;i<threadCount;i++){
         mThreads.emplace_back(std::make_unique<EventLoopThread>());
     }
 
@@ -19,22 +20,30 @@ EventLoopThreadPool::EventLoopThreadPool(size_t threadCount){
 
 void EventLoopThreadPool::start(){
 
-    if(mStarted){
+    if(mStarted!=State::Running){
         return;
     }
 
+    try{
+        for(auto& eventThread:mThreads){
+            eventThread->start();
+        }
 
-    for(auto& eventThread:mThreads){
-        eventThread->start();
+        mStarted = State::Running;
+
+    }catch(...){
+        stop();
+        throw;
     }
 
-    mStarted = true;
+
+
 
 }
 
 void EventLoopThreadPool::stop(){
 
-    if(!mStarted){
+    if(mStarted != State::Running){
         return;
     }
 
@@ -46,17 +55,35 @@ void EventLoopThreadPool::stop(){
         eventThread->join();
     }
 
+    mStarted = State::Stopped;
+
 }
+
+EventScheduler* EventLoopThread::scheduler() noexcept
+{
+    return &mScheduler;
+}
+
+size_t EventLoopThreadPool::size() const noexcept
+{
+    return mThreads.size();
+}
+
+EventLoopThreadPool::~EventLoopThreadPool()
+{
+    stop();
+}
+
 
 EventLoopThread* EventLoopThreadPool::selectThread(){
 
-    if(!mStarted){
-        return;
+    if(mStarted!=State::Running){
+        return nullptr;
     }
     
     EventLoopThread* result = mThreads[0].get();
 
-    for(int i=1;i<mThreads.size();i++){
+    for(size_t i=1;i<mThreads.size();i++){
         if(result->connectionCount() > mThreads[i]->connectionCount()){
             result = mThreads[i].get();
         }

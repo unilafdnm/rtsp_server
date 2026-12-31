@@ -57,7 +57,7 @@ void EventLoopThread::addConnection() noexcept{
 
 }
 
-void EventLoopThread::removeConncetion() noexcept{
+void EventLoopThread::removeConnection() noexcept{
 
     mConnectionCount--;
 

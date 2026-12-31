@@ -25,7 +25,14 @@ public:
     size_t size() const noexcept;
 
 private:
+    enum class State{
+        Created,
+        Running,
+        Stopped
+    };
+
     std::vector<std::unique_ptr<EventLoopThread>> mThreads;
-    bool mStarted = false;
+    State mStarted = State::Created;
+
 
 };
