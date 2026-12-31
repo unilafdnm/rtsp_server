@@ -20,7 +20,7 @@ EventLoopThreadPool::EventLoopThreadPool(size_t threadCount){
 
 void EventLoopThreadPool::start(){
 
-    if(mStarted!=State::Running){
+    if(mStarted!=State::Created){
         return;
     }
 
@@ -32,7 +32,14 @@ void EventLoopThreadPool::start(){
         mStarted = State::Running;
 
     }catch(...){
-        stop();
+        for(auto& eventThread:mThreads){
+            eventThread->stop();
+        }
+
+        for(auto& eventThread:mThreads){
+            eventThread->join();
+        }
+        mStarted = State::Stopped;
         throw;
     }
 

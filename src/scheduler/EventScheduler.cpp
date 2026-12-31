@@ -45,10 +45,19 @@ EventScheduler::~EventScheduler(){
 
 void EventScheduler::cleanup() noexcept{
 
-    removeIOEvent(mWakeupEvent);
+    if(mWakeupEvent){
+        removeIOEvent(mWakeupEvent);
+        delete mWakeupEvent;
+        mWakeupEvent = nullptr;
+    }
+
+
     
-    delete mWakeupEvent;
-    close(mWakeupFd);
+
+    if(mWakeupFd>=0){
+        close(mWakeupFd);
+    }
+
     if(mTimerManager){
         delete mTimerManager;
         mTimerManager=nullptr;
@@ -134,8 +143,9 @@ void EventScheduler::loop(){
         handlePendingTasks();
 
         if(mQuit){
+            handleTriggerEvent();
+            handlePendingTasks();
 
-            
             break;
         }
 
