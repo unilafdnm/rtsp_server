@@ -1,0 +1,31 @@
+#pragma once
+
+#include"EventLoopThread.h"
+
+#include<vector>
+#include<memory>
+#include<cstddef>
+
+class EventLoopThreadPool{
+
+public:
+    explicit EventLoopThreadPool(size_t threadCount);
+
+    ~EventLoopThreadPool();
+
+    EventLoopThreadPool& operator=(const EventLoopThreadPool&) = delete;
+    EventLoopThreadPool(const EventLoopThreadPool&) = delete;
+
+    void start();
+
+    void stop();
+
+    EventLoopThread* selectThread();
+
+    size_t size() const noexcept;
+
+private:
+    std::vector<std::unique_ptr<EventLoopThread>> mThreads;
+    bool mStarted = false;
+
+};

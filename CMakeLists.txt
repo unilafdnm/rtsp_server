@@ -33,6 +33,8 @@ add_library(rtsp_core STATIC
     # 线程模块
     ${CMAKE_CURRENT_SOURCE_DIR}/src/thread/Thread.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/thread/ThreadPool.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/thread/EventLoopThread.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/thread/EventLoopThreadPool.cpp
 
     # 公共环境
     ${CMAKE_CURRENT_SOURCE_DIR}/src/common/UsageEnvironment.cpp

@@ -17,14 +17,16 @@ EventScheduler::EventScheduler(){
 
         mWakeupFd = ::eventfd(0,EFD_NONBLOCK | EFD_CLOEXEC);
         if(mWakeupFd < 0){
-
+            throw std::runtime_error("eventfd failed");
         }
 
         mWakeupEvent = new IOEvent(mWakeupFd,this);
         mWakeupEvent->enableReadHandling();
         mWakeupEvent->setReadCallback(wakeupCallback);
 
-        addIoEvent(mWakeupEvent);
+        if(!addIoEvent(mWakeupEvent)){
+            throw std::runtime_error("Register eventfd failed");
+        }
     }catch(...){
         cleanup();
         throw;
@@ -44,6 +46,7 @@ EventScheduler::~EventScheduler(){
 void EventScheduler::cleanup() noexcept{
 
     removeIOEvent(mWakeupEvent);
+    
     delete mWakeupEvent;
     close(mWakeupFd);
     if(mTimerManager){
@@ -176,6 +179,7 @@ bool EventScheduler::removeTimedVent(Timer::TimerId timerId){
 
 void EventScheduler::quit() noexcept{
     mQuit=true;
+    wakeup();
 }
 
 void EventScheduler::removeTriggerEvent(TriggerEvent* event){
