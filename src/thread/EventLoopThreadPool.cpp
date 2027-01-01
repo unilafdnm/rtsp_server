@@ -66,10 +66,6 @@ void EventLoopThreadPool::stop(){
 
 }
 
-EventScheduler* EventLoopThread::scheduler() noexcept
-{
-    return &mScheduler;
-}
 
 size_t EventLoopThreadPool::size() const noexcept
 {

@@ -58,7 +58,7 @@ add_library(rtsp_core STATIC
     # RTSP 模块
     ${CMAKE_CURRENT_SOURCE_DIR}/src/rtsp/RtspConnection.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/rtsp/RtspServer.cpp
-
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/rtsp/RtspConnectionManager.cpp
 
 )
 

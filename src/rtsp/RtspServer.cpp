@@ -155,7 +155,7 @@ void RtspServer::handleRead(){
         return;
     }
 
-    RtspConnection* conn=RtspConnection::createNew(this,clientFd);
+    RtspConnection* conn=RtspConnection::createNew(this,mEnv,clientFd);
 
     conn->setDisConnectCallback(RtspServer::cbDisConnect,this);
 
