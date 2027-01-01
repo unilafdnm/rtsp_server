@@ -4,7 +4,7 @@
 #include "EventScheduler.h"
 #include "SocketsOps.h"
 
-
+#include<stdexcept>
 
 RtspConnectionManager::RtspConnectionManager(RtspServer* server,UsageEnvironment* env)
     :mServer(server),mEnv(env)
@@ -17,11 +17,11 @@ RtspConnectionManager::RtspConnectionManager(RtspServer* server,UsageEnvironment
 
 void RtspConnectionManager::addConnection(int clientFd){
 
-    auto* conn=RtspConnection::createNew(mServer,mEnv,clientFd);
+    std::unique_ptr<RtspConnection> conn(RtspConnection::createNew(mServer,mEnv,clientFd));
 
-    mConnMap.insert({clientFd,std::make_unique<RtspConnection>(std::move(conn))});
+    conn->setDisConnectCallback(cbDisConnect,this);
 
-    mConnMap[clientFd]->setDisConnectCallback(cbDisConnect,this);
+    mConnMap.emplace(clientFd,std::move(conn));
 
 
 }
@@ -35,7 +35,12 @@ void RtspConnectionManager::handleDisConnection(int clientFd){
 
     mDisConList.push_back(clientFd);
 
-    mEnv->scheduler()->addTriggerEvent(&mCloseTriggerEvent);
+
+    if(mDisConList.size() == 1){
+        mEnv->scheduler()->addTriggerEvent(&mCloseTriggerEvent);
+    }
+
+
 
 }
 
@@ -46,16 +51,68 @@ void RtspConnectionManager::cbCloseConnect(void* arg){
 void RtspConnectionManager::handleCloseConnection(){
 
      for(int clientFd:mDisConList){
-
-        auto it=mConnMap.find(clientFd);
-        if(it == mConnMap.end()){
-            continue;
-        }
-
-        it->second.reset();
-        mConnMap.erase(it);
+        mConnMap.erase(clientFd);
      }
 
      mDisConList.clear();
 
+}
+
+void RtspConnectionManager::start(){
+
+    if(mCheckTimerId != 0){
+        return ;
+    }
+    try{
+        mCheckTimerId=mEnv->scheduler()->addTimedEventRunEvery(&mCheckTimerEvent,1000);
+        if(mCheckTimerId == 0){
+            throw std::runtime_error("register timeout timer failed");
+        }
+    }catch(...){
+
+        throw;
+    }
+
+}
+
+void RtspConnectionManager::cbCheckTimeout(void* arg){
+
+    auto* manager=static_cast<RtspConnectionManager*>(arg);
+    manager->handleCheckTimeout();
+
+}
+
+void RtspConnectionManager::handleCheckTimeout(){
+
+    auto now = Timer::getCurTime();
+
+    for(const auto& item : mConnMap){
+        item.second->checkTimeout(now);
+    }
+
+}
+
+void RtspConnectionManager::stop(){
+
+    auto* scheduler = mEnv->scheduler();
+
+    if(mCheckTimerId != 0){
+        bool result=scheduler->removeTimedVent(mCheckTimerId);
+        if(result){
+            mCheckTimerId = 0;
+        }
+    }
+
+    if(&mCloseTriggerEvent != nullptr){
+        scheduler->removeTriggerEvent(&mCloseTriggerEvent);
+    }
+
+
+    mDisConList.clear();
+    mConnMap.clear();
+
+}
+
+RtspConnectionManager::~RtspConnectionManager(){
+    stop();
 }
