@@ -75,12 +75,12 @@ namespace{
 }
 
 
-RtspConnection* RtspConnection::createNew(RtspServer* rtspServer,int clientFd){
-    return new RtspConnection(rtspServer,clientFd);
+RtspConnection* RtspConnection::createNew(RtspServer* rtspServer,UsageEnvironment* env,int clientFd){
+    return new RtspConnection(rtspServer,env,clientFd);
 }
 
-RtspConnection::RtspConnection(RtspServer* rtspServer,int clientFd)
-    :TcpConnection(rtspServer->env(),clientFd)
+RtspConnection::RtspConnection(RtspServer* rtspServer,UsageEnvironment* env,int clientFd)
+    :TcpConnection(env,clientFd)
     ,mRtspServer(rtspServer),mMethod(NONE)
     ,mCSeq(0)
 {

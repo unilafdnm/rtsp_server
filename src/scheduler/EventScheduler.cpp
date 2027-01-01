@@ -143,9 +143,8 @@ void EventScheduler::loop(){
         handlePendingTasks();
 
         if(mQuit){
-            handleTriggerEvent();
             handlePendingTasks();
-
+            handleTriggerEvent();
             break;
         }
 

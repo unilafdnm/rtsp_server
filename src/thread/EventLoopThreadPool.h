@@ -9,7 +9,7 @@
 class EventLoopThreadPool{
 
 public:
-    explicit EventLoopThreadPool(size_t threadCount);
+    explicit EventLoopThreadPool(size_t threadCount,ThreadPool* threadpool);
 
     ~EventLoopThreadPool();
 

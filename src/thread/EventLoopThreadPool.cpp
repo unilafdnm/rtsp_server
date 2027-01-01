@@ -4,7 +4,7 @@
 #include<errno.h>
 #include<cstddef>
 #include<stdexcept>
-EventLoopThreadPool::EventLoopThreadPool(size_t threadCount){
+EventLoopThreadPool::EventLoopThreadPool(size_t threadCount,ThreadPool* threadPool){
 
     if(threadCount == 0){
         throw std::invalid_argument("threadCount must be positive");
@@ -13,7 +13,7 @@ EventLoopThreadPool::EventLoopThreadPool(size_t threadCount){
     mThreads.reserve(threadCount);
 
     for(size_t i=0;i<threadCount;i++){
-        mThreads.emplace_back(std::make_unique<EventLoopThread>());
+        mThreads.emplace_back(std::make_unique<EventLoopThread>(threadPool));
     }
 
 }

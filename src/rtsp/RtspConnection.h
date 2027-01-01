@@ -54,9 +54,9 @@ public:
         NONE
     };
 
-    static RtspConnection* createNew(RtspServer* rtspServer,int clientFd);
+    static RtspConnection* createNew(RtspServer* rtspServer,UsageEnvironment* env,int clientFd);
 
-    RtspConnection(RtspServer* rtspServer,int clientFd);
+    RtspConnection(RtspServer* rtspServer,UsageEnvironment* env,int clientFd);
 
     virtual ~RtspConnection();
 

@@ -1,6 +1,10 @@
 #include"EventLoopThread.h"
 
+EventLoopThread::EventLoopThread(ThreadPool* threadPool)
+    :mEnv(&mScheduler,threadPool)
+{
 
+}
 
 void EventLoopThread::threadFunc(){
     mScheduler.loop();
@@ -60,5 +64,15 @@ void EventLoopThread::addConnection() noexcept{
 void EventLoopThread::removeConnection() noexcept{
 
     mConnectionCount--;
+
+}
+
+EventScheduler* EventLoopThread::scheduler() noexcept{
+
+    return &mScheduler;
+}
+UsageEnvironment* EventLoopThread::env() noexcept{
+
+    return &mEnv;
 
 }

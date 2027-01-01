@@ -1,7 +1,7 @@
 #pragma once
 
 #include"EventScheduler.h"
-
+#include"UsageEnvironment.h"
 #include<thread>
 #include<atomic>
 #include<cstddef>
@@ -11,7 +11,7 @@ class EventLoopThread{
 public:
     using Task = EventScheduler::Task;
 
-    EventLoopThread() = default;
+    explicit EventLoopThread(ThreadPool* threadPool);
     ~EventLoopThread();
 
     EventLoopThread(const EventLoopThread&) = delete;
@@ -30,14 +30,17 @@ public:
     void removeConnection() noexcept;
 
     EventScheduler* scheduler() noexcept;
+    UsageEnvironment* env() noexcept;
 
 private:
     void threadFunc();
 
 private:
     EventScheduler mScheduler;
+    UsageEnvironment mEnv;
 
     std::thread mThread;
+
 
     std::atomic<size_t> mConnectionCount{0};
 

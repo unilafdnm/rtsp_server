@@ -28,7 +28,6 @@ TcpConnection::TcpConnection(UsageEnvironment* env,int clientFd)
 
         if(!mEnv->scheduler()->addIoEvent(mClientIOEvent)){
             delete mClientIOEvent;
-            sockets::close(mClientFd);
             throw std::runtime_error("addIoEvent failed");
         }
 
