@@ -10,11 +10,12 @@
 
 class RtspServer;
 class RtspConnection;
+class EventLoopThread;
 
 class RtspConnectionManager{
 
 public:
-    RtspConnectionManager(RtspServer* server,UsageEnvironment* env);
+    RtspConnectionManager(RtspServer* server,EventLoopThread* thread);
 
     ~RtspConnectionManager();
 
@@ -58,5 +59,7 @@ private:
     TimerEvent mCheckTimerEvent;
 
     Timer::TimerId mCheckTimerId =0;
+
+    EventLoopThread* mThread;
 
 };

@@ -105,3 +105,15 @@ EventLoopThread* EventLoopThreadPool::selectThread(){
     return result;
 
 }
+
+size_t EventLoopThreadPool::totalConnectionCount() const noexcept{
+
+    size_t total = 0;
+
+    for(auto& temp:mThreads){
+        total += temp->connectionCount();
+    }
+
+    return total;
+
+}

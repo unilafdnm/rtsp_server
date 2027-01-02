@@ -63,7 +63,7 @@ private:
 
 private:
     static constexpr size_t MAX_CONNECTIONS = 64;
-    static constexpr size_t IO_THREAD_COPUNT = 4;
+    static constexpr size_t IO_THREAD_COUNT = 4;
     UsageEnvironment* mEnv;
     int mFd;
     Ipv4Address mAddr;

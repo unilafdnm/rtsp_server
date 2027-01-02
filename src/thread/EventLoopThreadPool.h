@@ -26,6 +26,8 @@ public:
 
     EventLoopThread* getThread(size_t index) noexcept;
 
+    size_t totalConnectionCount() const noexcept;
+
 private:
     enum class State{
         Created,

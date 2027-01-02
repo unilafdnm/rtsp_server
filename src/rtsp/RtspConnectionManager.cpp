@@ -3,11 +3,12 @@
 #include "RtspServer.h"
 #include "EventScheduler.h"
 #include "SocketsOps.h"
+#include"EventLoopThread.h"
 
 #include<stdexcept>
 
-RtspConnectionManager::RtspConnectionManager(RtspServer* server,UsageEnvironment* env)
-    :mServer(server),mEnv(env)
+RtspConnectionManager::RtspConnectionManager(RtspServer* server,EventLoopThread* thread)
+    :mServer(server),mThread(thread),mEnv(thread->env())
 {
     mCloseTriggerEvent.setArg(this);
     mCloseTriggerEvent.setTriggerCallback(cbCloseConnect);
@@ -51,7 +52,10 @@ void RtspConnectionManager::cbCloseConnect(void* arg){
 void RtspConnectionManager::handleCloseConnection(){
 
      for(int clientFd:mDisConList){
-        mConnMap.erase(clientFd);
+
+        if(mConnMap.erase(clientFd) == 1){
+            mThread->removeConnection();
+        }
      }
 
      mDisConList.clear();
@@ -103,6 +107,9 @@ void RtspConnectionManager::stop(){
     mConnMap.clear();
 
 }
+
+
+
 
 size_t RtspConnectionManager::size() const noexcept
 {

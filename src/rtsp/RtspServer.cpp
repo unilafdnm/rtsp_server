@@ -84,9 +84,8 @@ void RtspServer::stop(){
     auto* scheduler = mEnv->scheduler();
 
     if(mCheckTimerId != 0){
-        if(!scheduler->removeTimedVent(mCheckTimerId)){
-            mCheckTimerId = 0;
-        }
+        scheduler->removeTimedVent(mCheckTimerId);
+        mCheckTimerId = 0;
     }
 
     if(mListen){
@@ -101,6 +100,8 @@ void RtspServer::stop(){
         sockets::close(mFd);
         mFd=-1;
     }
+
+    stopIoThreads();
 
     if(mCloseTriggerEvent){
         scheduler->removeTriggerEvent(mCloseTriggerEvent);
@@ -202,13 +203,13 @@ void RtspServer::handleCloseConnect(){
 
 void RtspServer::initIoThreads(){
 
-    mIoThreadPool = std::make_unique<EventLoopThreadPool>(IO_THREAD_COPUNT,mEnv->threadPool());
+    mIoThreadPool = std::make_unique<EventLoopThreadPool>(IO_THREAD_COUNT,mEnv->threadPool());
 
 
     for(size_t i =0;  i < mIoThreadPool->size();i++){
 
         auto* thread = mIoThreadPool->getThread(i);
-        auto connectManager=std::make_unique<RtspConnectionManager>(this,thread->env());
+        auto connectManager=std::make_unique<RtspConnectionManager>(this,thread);
         connectManager->start();
         mManagers.emplace(thread,std::move(connectManager));
     }
