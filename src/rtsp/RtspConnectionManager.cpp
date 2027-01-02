@@ -63,16 +63,11 @@ void RtspConnectionManager::start(){
     if(mCheckTimerId != 0){
         return ;
     }
-    try{
-        mCheckTimerId=mEnv->scheduler()->addTimedEventRunEvery(&mCheckTimerEvent,1000);
-        if(mCheckTimerId == 0){
-            throw std::runtime_error("register timeout timer failed");
-        }
-    }catch(...){
 
-        throw;
+    mCheckTimerId=mEnv->scheduler()->addTimedEventRunEvery(&mCheckTimerEvent,1000);
+    if(mCheckTimerId == 0){
+        throw std::runtime_error("register timeout timer failed");
     }
-
 }
 
 void RtspConnectionManager::cbCheckTimeout(void* arg){
@@ -98,19 +93,20 @@ void RtspConnectionManager::stop(){
 
     if(mCheckTimerId != 0){
         bool result=scheduler->removeTimedVent(mCheckTimerId);
-        if(result){
-            mCheckTimerId = 0;
-        }
+        mCheckTimerId = 0;
     }
 
-    if(&mCloseTriggerEvent != nullptr){
-        scheduler->removeTriggerEvent(&mCloseTriggerEvent);
-    }
+    scheduler->removeTriggerEvent(&mCloseTriggerEvent);
 
 
     mDisConList.clear();
     mConnMap.clear();
 
+}
+
+size_t RtspConnectionManager::size() const noexcept
+{
+    return mConnMap.size();
 }
 
 RtspConnectionManager::~RtspConnectionManager(){

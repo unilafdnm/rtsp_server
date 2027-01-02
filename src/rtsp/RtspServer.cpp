@@ -199,3 +199,32 @@ void RtspServer::handleCloseConnect(){
      mDisConnList.clear();
 
 }
+
+void RtspServer::initIoThreads(){
+
+    mIoThreadPool = std::make_unique<EventLoopThreadPool>(IO_THREAD_COPUNT,mEnv->threadPool());
+
+
+    for(size_t i =0;  i < mIoThreadPool->size();i++){
+
+        auto* thread = mIoThreadPool->getThread(i);
+        auto connectManager=std::make_unique<RtspConnectionManager>(this,thread->env());
+        connectManager->start();
+        mManagers.emplace(thread,std::move(connectManager));
+    }
+
+    mIoThreadPool->start();
+
+}
+void RtspServer::stopIoThreads(){
+
+    if(!mIoThreadPool){
+        return;
+    }
+
+    mIoThreadPool->stop();
+    mManagers.clear();
+    mIoThreadPool.reset();
+
+
+}

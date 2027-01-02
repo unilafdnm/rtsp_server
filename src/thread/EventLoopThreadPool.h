@@ -24,6 +24,8 @@ public:
 
     size_t size() const noexcept;
 
+    EventLoopThread* getThread(size_t index) noexcept;
+
 private:
     enum class State{
         Created,

@@ -15,7 +15,7 @@ EventLoopThreadPool::EventLoopThreadPool(size_t threadCount,ThreadPool* threadPo
     for(size_t i=0;i<threadCount;i++){
         mThreads.emplace_back(std::make_unique<EventLoopThread>(threadPool));
     }
-
+ 
 }
 
 void EventLoopThreadPool::start(){
@@ -78,9 +78,19 @@ EventLoopThreadPool::~EventLoopThreadPool()
 }
 
 
+EventLoopThread* EventLoopThreadPool::getThread(size_t index) noexcept{
+
+    if(index >= mThreads.size()){
+        return nullptr;
+    }
+
+    return mThreads[index].get();
+
+}
+
 EventLoopThread* EventLoopThreadPool::selectThread(){
 
-    if(mStarted!=State::Running){
+    if(mStarted != State::Running){
         return nullptr;
     }
     

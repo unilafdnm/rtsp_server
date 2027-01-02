@@ -3,11 +3,17 @@
 #include<mutex>
 #include<map>
 #include<vector>
+#include<memory>
+#include<unordered_map>
 #include"TimerEvent.h"
 #include"UsageEnvironment.h"
 #include"TriggerEvent.h"
 #include"io_event.h"
 #include"InetAddress.h"
+#include"EventLoopThreadPool.h"
+#include"RtspConnectionManager.h"
+
+
 
 class MediaSessionManager;
 class RtspConnection;
@@ -31,6 +37,10 @@ public:
 
     void stop();
 
+    void initIoThreads();
+    void stopIoThreads();
+
+
 private:
 
     static void cbCheckTimeout(void* arg);
@@ -53,6 +63,7 @@ private:
 
 private:
     static constexpr size_t MAX_CONNECTIONS = 64;
+    static constexpr size_t IO_THREAD_COPUNT = 4;
     UsageEnvironment* mEnv;
     int mFd;
     Ipv4Address mAddr;
@@ -68,5 +79,11 @@ private:
     std::vector<int> mDisConnList;
 
     TriggerEvent* mCloseTriggerEvent;
+
+    std::unique_ptr<EventLoopThreadPool> mIoThreadPool;
+
+    std::unordered_map<EventLoopThread*,std::unique_ptr<RtspConnectionManager>> mManagers;
+    
+
 
 };
